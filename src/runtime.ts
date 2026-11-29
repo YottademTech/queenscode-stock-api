@@ -7,6 +7,8 @@ import { noMirror } from './sheet/events.ts';
 import { sheetGateway } from './sheet/gateway.ts';
 import { startSheetMirror } from './sheet/worker.ts';
 import { claudeVision } from './vision/model.ts';
+import { httpShelfClient } from './vision/shelf.ts';
+import { sam3Counter } from './vision/side.ts';
 
 /**
  * Puts the server together from its settings: the database, Claude, Google, and the HTTP app over
@@ -25,6 +27,8 @@ export function createRuntime(config: Config) {
     photos: drivePhotoStore(gateway),
     mirror: mirror ?? noMirror,
     log: consoleLog,
+    shelf: httpShelfClient(config.SHELF_COUNTER_SECRET),
+    ...(config.SAM3_URL === '' ? {} : { sideCounter: sam3Counter(config.SAM3_URL, config.SAM3_SECRET) }),
   };
 
   return { app: createApp(deps, config.ALLOWED_ORIGINS), db, mirror, close };

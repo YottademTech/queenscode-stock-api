@@ -129,6 +129,8 @@ export const photoCounts = pgTable('photo_counts', {
   counter: text('counter').notNull(),
   /** The save this row arrived in. */
   requestId: text('request_id').notNull(),
+  /** The reading (count_readings) the counter started from, for the side-by-side test. Null for older saves. */
+  readingId: uuid('reading_id'),
   createdAt: createdAt(),
 }, (table) => [
   index('photo_counts_lookup').on(table.stocktakeId, table.productId, table.locationId),
@@ -188,6 +190,36 @@ export const sheetOutbox = pgTable('sheet_outbox', {
 }, (table) => [index('sheet_outbox_waiting').on(table.id).where(sql`${table.deliveredAt} is null and ${table.failedAt} is null`)]);
 
 /** How many photos were sent to Claude each day (UTC), for the daily limit. */
+/**
+ * The side-by-side test of SAM 3 against Claude: one row per count photo Claude read, with what each
+ * counted. The count the counter then saved points back here (photo_counts.reading_id), so the two
+ * can be compared with the number a person confirmed. Nothing else reads this table.
+ */
+export const countReadings = pgTable('count_readings', {
+  id: id(),
+  shopId: uuid('shop_id').notNull().references(() => shops.id),
+  /** How many of the photos showed the stock: 1, or the views of a video. */
+  views: smallint('views').notNull(),
+  claudeModel: text('claude_model').notNull(),
+  /** Claude's items: [{ productCode, lookFor, fullCartons, packSize, loosePieces, confidence }]. */
+  claude: jsonb('claude').notNull(),
+  /** SAM 3's answer: [{ phrase, counts (one per view) }], or null while waiting or after a failure. */
+  sam3: jsonb('sam3'),
+  sam3Seconds: integer('sam3_seconds'),
+  sam3Error: text('sam3_error').notNull().default(''),
+  createdAt: createdAt(),
+}, (table) => [index('count_readings_shop').on(table.shopId, table.createdAt)]);
+
+/**
+ * Where the shop's shelf counter (SAM 3 on its own Mac) can be reached. The Mac sets this each time
+ * it starts, as its free tunnel gives it a new address every time. One per shop.
+ */
+export const shelfCounters = pgTable('shelf_counters', {
+  shopId: uuid('shop_id').primaryKey().references(() => shops.id),
+  url: text('url').notNull(),
+  registeredAt: timestamp('registered_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const claudeUsage = pgTable('claude_usage', {
   day: date('day', { mode: 'string' }).primaryKey(),
   calls: integer('calls').notNull(),

@@ -26,6 +26,8 @@ export type CountRow = {
   loosePieces: number;
   confidence: Confidence;
   note: string;
+  /** The reading the counter started from (side-by-side test), or null. */
+  readingId: string | null;
 };
 
 /** What the plan needs to know of a product already in the list. */
@@ -77,7 +79,8 @@ export async function saveCounts(deps: Deps, shop: ShopContext, request: Record<
     const changed = [...plan.newProducts.map((product) => idByCode.get(product.code) as string), ...plan.fills.keys()];
     await mirrorProducts(deps, tx, shop.id, changed);
 
-    await tx.insert(photoCounts).values(plan.counts.map((count) => ({
+    // plan.counts is in the order of the rows it was made from.
+    await tx.insert(photoCounts).values(plan.counts.map((count, index) => ({
       stocktakeId: shop.stocktake.id,
       locationId: location.id,
       productId: idByCode.get(count.code) as string,
@@ -88,6 +91,7 @@ export async function saveCounts(deps: Deps, shop: ShopContext, request: Record<
       note: count.note,
       counter,
       requestId,
+      readingId: rows[index]?.readingId ?? null,
     })));
     await deps.mirror.enqueue(tx, {
       kind: 'counts', countDate: shop.stocktake.countDate, location: location.name, counter, rows: plan.counts,
@@ -190,9 +194,13 @@ function parseCountRows(rows: unknown): CountRow[] {
       loosePieces: wholeNumber(row.loosePieces, `${label} loose pieces`),
       confidence: oneOf(row.confidence, `${label} confidence`, CONFIDENCE_LEVELS),
       note: optionalText(row.note, `${label} note`, 300),
+      // Only a link for the side-by-side test: anything that is not a reading's ID is dropped, never refused.
+      readingId: typeof row.readingId === 'string' && UUID.test(row.readingId) ? row.readingId : null,
     };
   });
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Pieces counted by photo so far in the open stocktake, by product and place. */
 export async function countedSoFar(db: Queryable, shop: ShopContext): Promise<{ code: string; location: string; pieces: number }[]> {

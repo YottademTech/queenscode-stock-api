@@ -8,6 +8,20 @@
       "when": 1795648788973,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795889585873,
+      "tag": "0001_overjoyed_the_watchers",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795911609361,
+      "tag": "0002_huge_nicolaos",
+      "breakpoints": true
     }
   ]
 }

@@ -9,6 +9,7 @@ import { MAX_QUANTITY, oneOf } from '../lib/validate.ts';
 import { parseImage, type EncodedImage } from '../photos/store.ts';
 import type { ShopContext } from '../shop/context.ts';
 import { CONFIDENCE_LEVELS, MAX_ROWS_PER_SAVE, type Confidence } from '../stocktake/counts.ts';
+import { startSideCount } from './side.ts';
 import { COUNT_INSTRUCTIONS, DETAIL_PHOTOS_GUIDE, LABEL_INSTRUCTIONS, VIEWS_DETAIL_PHOTOS_GUIDE, VIEWS_GUIDE } from './prompts.ts';
 
 // Reading photos. Nothing is saved here: the counter reviews every row first.
@@ -44,18 +45,28 @@ const COUNT_ITEM_PROPERTIES = {
   note: { type: 'string' },
 };
 
-const COUNT_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['items', 'photoNote'],
-  properties: {
-    photoNote: { type: 'string' },
-    items: {
-      type: 'array',
-      items: { type: 'object', additionalProperties: false, required: Object.keys(COUNT_ITEM_PROPERTIES), properties: COUNT_ITEM_PROPERTIES },
-    },
-  },
+/** Asked for only while the side-by-side test is on: what SAM 3 is told to look for. */
+const LOOK_FOR = {
+  type: 'string',
+  description: 'Two to four plain words naming one piece by its shape and colour, as you would point it out on a shelf, '
+    + 'for example "white pump bottle", "round black tin", "pink tube". No brand or product name.',
 };
+
+function countSchema(withLookFor: boolean) {
+  const properties = withLookFor ? { ...COUNT_ITEM_PROPERTIES, lookFor: LOOK_FOR } : COUNT_ITEM_PROPERTIES;
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['items', 'photoNote'],
+    properties: {
+      photoNote: { type: 'string' },
+      items: {
+        type: 'array',
+        items: { type: 'object', additionalProperties: false, required: Object.keys(properties), properties },
+      },
+    },
+  };
+}
 
 const LABEL_PROPERTIES = { ...DETAIL_PROPERTIES, note: { type: 'string' } };
 const LABEL_SCHEMA = { type: 'object', additionalProperties: false, required: Object.keys(LABEL_PROPERTIES), properties: LABEL_PROPERTIES };
@@ -67,9 +78,13 @@ export type CountedItem = ProductDetails & {
   loosePieces: number;
   confidence: Confidence;
   note: string;
+  /** What one piece looks like, in a few words, for SAM 3 in the side-by-side test. Empty when it is off. Not sent to the app. */
+  lookFor: string;
 };
 
-export async function analyzeCount(deps: Deps, shop: ShopContext, request: Record<string, unknown>): Promise<{ items: CountedItem[]; photoNote: string }> {
+export async function analyzeCount(
+  deps: Deps, shop: ShopContext, request: Record<string, unknown>,
+): Promise<{ items: Omit<CountedItem, 'lookFor'>[]; photoNote: string; readingId?: string }> {
   const location = oneOf(request.location, 'location', shop.locations.map((place) => place.name));
   const { images, views } = parseCountImages(request);
   const listed = await deps.db.select({ code: products.code, name: products.name, size: products.size }).from(products)
@@ -81,10 +96,12 @@ export async function analyzeCount(deps: Deps, shop: ShopContext, request: Recor
     question: countQuestion(location, listed, views, images.length - views),
     images,
     views,
-    schema: COUNT_SCHEMA,
+    schema: countSchema(deps.sideCounter !== undefined),
     effort: 'high',
   });
-  return cleanCountAnswer(answer, listed.map((product) => product.code));
+  const { items, photoNote } = cleanCountAnswer(answer, listed.map((product) => product.code));
+  const readingId = await startSideCount(deps, shop, deps.config.CLAUDE_MODEL, items, images.slice(0, views));
+  return { items: items.map(({ lookFor: _, ...item }) => item), photoNote, ...(readingId ? { readingId } : {}) };
 }
 
 export async function readProductLabel(deps: Deps, _shop: ShopContext, request: Record<string, unknown>): Promise<ProductDetails & { note: string }> {
@@ -138,6 +155,7 @@ function cleanCountAnswer(answer: unknown, knownCodes: readonly string[]): { ite
       loosePieces: cleanCount(item.loosePieces),
       confidence: CONFIDENCE_LEVELS.includes(item.confidence as Confidence) ? (item.confidence as Confidence) : 'Low',
       note: clip(item.note, 300),
+      lookFor: clip(item.lookFor, 60),
     };
   });
   return { items, photoNote: clip(answer.photoNote, 300) };

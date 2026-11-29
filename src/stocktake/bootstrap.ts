@@ -4,6 +4,7 @@ import type { Deps } from '../deps.ts';
 import { isoDay } from '../lib/text.ts';
 import type { ShopContext } from '../shop/context.ts';
 import { MAX_COUNT_VIEWS, MAX_PHOTOS_PER_COUNT } from '../vision/reader.ts';
+import { hasShelfCounter } from '../vision/shelf.ts';
 import { ADJUSTMENT_LABELS } from './adjustments.ts';
 import { countedSoFar } from './counts.ts';
 
@@ -12,10 +13,11 @@ const REQUEST_OVERHEAD = 150_000;
 
 /** Everything the app needs when it opens: the stocktake, the places, the products and what is counted so far. */
 export async function bootstrap(deps: Deps, shop: ShopContext, actions: readonly string[]) {
-  const [products, counted, currencies] = await Promise.all([
+  const [products, counted, currencies, shelfCounter] = await Promise.all([
     listProducts(deps.db, shop.id),
     countedSoFar(deps.db, shop),
     listCurrencies(deps.db),
+    hasShelfCounter(deps, shop),
   ]);
   return {
     countDate: shop.stocktake.countDate,
@@ -31,6 +33,8 @@ export async function bootstrap(deps: Deps, shop: ShopContext, actions: readonly
     requestLimit: deps.config.REQUEST_LIMIT_BYTES - REQUEST_OVERHEAD,
     productPhotoLimit: MAX_PHOTOS_PER_PRODUCT,
     currencies,
+    // Whether the shop's Mac has ever set up a shelf counter, so the app offers counting with outlines.
+    shelfCounter,
     // What this server can do, so the app only offers what will work.
     actions,
   };

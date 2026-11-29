@@ -11,9 +11,12 @@ import { startSheetMirror } from '../src/sheet/worker.ts';
 import { ensureShop } from '../src/shop/setup.ts';
 import { appsScriptFakes } from './companion.ts';
 import type { VisionQuestion } from '../src/vision/model.ts';
+import type { ShelfAnswer, ShelfQuestion } from '../src/vision/shelf.ts';
+import type { SideCounter } from '../src/vision/side.ts';
 
 export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL ?? 'postgres://stock:stock@127.0.0.1:54329/stock_test';
 export const SECRET = 'server-test-secret-0123456789';
+export const SHELF_SECRET = 'shelf-counter-test-secret-01';
 export const PHOTO: EncodedImage = { data: Buffer.from('fake jpeg bytes').toString('base64'), mediaType: 'image/jpeg' };
 export const driveLink = (n: number) => `https://drive.google.com/file/d/file-${n}/view`;
 
@@ -51,11 +54,11 @@ let shared: ReturnType<typeof openDatabase> | null = null;
  * RG-YEL with 12 pieces per pack) and one photo count of 8 RG-YEL on the shop shelf, in the
  * stocktake of 2026-11-23.
  */
-export async function testServer(options: { dailyLimit?: number; requestLimit?: number; liveMirror?: boolean; sheetOptions?: Record<string, unknown> } = {}) {
+export async function testServer(options: { dailyLimit?: number; requestLimit?: number; liveMirror?: boolean; sheetOptions?: Record<string, unknown>; sideCounter?: SideCounter; shelfSecret?: string } = {}) {
   shared ??= openDatabase(TEST_DATABASE_URL, 20);
   const db: Database = shared.db;
   await db.execute(sql`truncate table photo_counts, adjustments, product_photos, products, stocktakes, locations, shops, currencies,
-    handled_requests, sheet_outbox, claude_usage restart identity cascade`);
+    handled_requests, sheet_outbox, claude_usage, count_readings, shelf_counters restart identity cascade`);
 
   const sheet = await sheetFake(options.sheetOptions);
   const state = { sheetDown: false, sheetCalls: [] as string[] };
@@ -71,12 +74,14 @@ export async function testServer(options: { dailyLimit?: number; requestLimit?: 
   await importSheet(db, shopId, sheetExportSchema.parse(sheet.post({ action: 'exportAll', secret: sheet.serverSecret }).data), false);
 
   const vision = { questions: [] as VisionQuestion[], answer: {} as unknown, failure: null as Error | null };
+  // A stand-in for the Mac's counter: it records what it is asked and gives `answer`, or throws `failure`.
+  const shelf = { asked: [] as { url: string; question: ShelfQuestion }[], answer: { items: [], threshold: 0.7 } as ShelfAnswer, failure: null as Error | null };
   const errors: string[] = [];
   const mirror = startSheetMirror(db, gateway, { info: () => {}, error: (message) => errors.push(message) });
 
   const deps: Deps = {
     db,
-    config: { APP_SECRET: SECRET, SHOP_SLUG: 'main', CLAUDE_DAILY_CALL_LIMIT: options.dailyLimit ?? 1500, REQUEST_LIMIT_BYTES: options.requestLimit ?? 24 * 1024 * 1024 },
+    config: { APP_SECRET: SECRET, SHOP_SLUG: 'main', CLAUDE_MODEL: 'claude-test', CLAUDE_DAILY_CALL_LIMIT: options.dailyLimit ?? 1500, REQUEST_LIMIT_BYTES: options.requestLimit ?? 24 * 1024 * 1024, SHELF_COUNTER_SECRET: options.shelfSecret ?? SHELF_SECRET },
     vision: {
       async ask(question) {
         vision.questions.push(question);
@@ -89,6 +94,14 @@ export async function testServer(options: { dailyLimit?: number; requestLimit?: 
     // `liveMirror` the worker is wired in as on a real host, and requests set it going themselves.
     mirror: options.liveMirror ? mirror : { enqueue: enqueueSheetEvent, kick: () => {}, nudge: () => {} },
     log: { info: () => {}, error: (message) => errors.push(message) },
+    shelf: {
+      async count(url, question) {
+        shelf.asked.push({ url, question });
+        if (shelf.failure) throw shelf.failure;
+        return shelf.answer;
+      },
+    },
+    ...(options.sideCounter ? { sideCounter: options.sideCounter } : {}),
   };
   const app = createApp(deps, '*');
 
@@ -97,7 +110,7 @@ export async function testServer(options: { dailyLimit?: number; requestLimit?: 
     (await raw(JSON.stringify({ secret: SECRET, action, ...payload }))).json() as Promise<TestReply>;
 
   return {
-    app, db, deps, post, raw, sheet, state, vision, errors, shopId, mirror,
+    app, db, deps, post, raw, sheet, state, vision, shelf, errors, shopId, mirror,
     /** Sends everything waiting to the stand-in Sheet, as the background worker does. */
     drainSheet: () => mirror.drain(),
     /** The changes queued for the Sheet, oldest first. */

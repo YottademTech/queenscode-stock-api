@@ -33,6 +33,21 @@ const configSchema = z.object({
   CLAUDE_DAILY_CALL_LIMIT: z.coerce.number().int().min(1).default(1500),
 
   /**
+   * The side-by-side test: SAM 3 on Modal (vision-lab/service.py) counts every photo Claude reads,
+   * in the background, and both answers are kept beside the count the counter saves. Empty: off.
+   */
+  SAM3_URL: z.string().default(''),
+  /** SAM3_SECRET in the Modal secret `queenscode-sam3`. */
+  SAM3_SECRET: z.string().default(''),
+
+  /**
+   * The shelf counter: SAM 3 on the shop's own Mac (the shelf-counter project), which the app's
+   * "Count with outlines" uses. The Mac shows this secret to say where it can be reached, and the
+   * server shows it to the Mac with each photo. Phones never hold it. Empty: no counter can register.
+   */
+  SHELF_COUNTER_SECRET: z.string().default(''),
+
+  /**
    * The Apps Script web app (URL ending in /exec). It keeps the Google Sheet up to date and stores
    * product photos in Google Drive. Left empty, nothing is sent to Google and photos cannot be saved.
    */
@@ -83,6 +98,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
   if (config.SHEET_GATEWAY_URL !== '' && (config.SHEET_GATEWAY_SECRET.length < 16 || config.SHEET_GATEWAY_SECRET === config.APP_SECRET)) {
     throw new Error('The server is not configured:\n  SHEET_GATEWAY_SECRET must be 16+ characters and different from the app\'s secret. Use the same value as SERVER_SECRET in the Apps Script\'s Script Properties.');
+  }
+  if (config.SHELF_COUNTER_SECRET !== '' && (config.SHELF_COUNTER_SECRET.length < 16 || config.SHELF_COUNTER_SECRET === config.APP_SECRET)) {
+    throw new Error('The server is not configured:\n  SHELF_COUNTER_SECRET must be 16+ characters and different from the app\'s secret, which every phone holds.');
+  }
+  if (config.SAM3_URL !== '' && config.SAM3_SECRET.length < 16) {
+    throw new Error('The server is not configured:\n  SAM3_SECRET must be set (16+ characters) when SAM3_URL is. Use the value in the Modal secret queenscode-sam3.');
   }
   return config;
 }

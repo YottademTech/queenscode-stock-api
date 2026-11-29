@@ -21,4 +21,5 @@ export type AppErrorCode =
   | 'limit_reached'
   | 'claude_unavailable'
   | 'claude_declined'
+  | 'counter_unavailable'
   | 'internal';
