@@ -75,7 +75,13 @@ export async function testServer(options: { dailyLimit?: number; requestLimit?: 
 
   const vision = { questions: [] as VisionQuestion[], answer: {} as unknown, failure: null as Error | null };
   // A stand-in for the Mac's counter: it records what it is asked and gives `answer`, or throws `failure`.
-  const shelf = { asked: [] as { url: string; question: ShelfQuestion }[], answer: { items: [], threshold: 0.7 } as ShelfAnswer, failure: null as Error | null };
+  // `countFor`, when set, answers each count by its question, for views that show different numbers.
+  // `read` holds what the Mac's reader was shown, and `reading` what it answers.
+  const shelf = {
+    asked: [] as { url: string; question: ShelfQuestion }[], answer: { items: [], threshold: 0.7 } as ShelfAnswer, failure: null as Error | null,
+    countFor: null as ((question: ShelfQuestion) => ShelfAnswer) | null,
+    read: [] as { url: string; question: VisionQuestion }[], reading: {} as unknown,
+  };
   const errors: string[] = [];
   const mirror = startSheetMirror(db, gateway, { info: () => {}, error: (message) => errors.push(message) });
 
@@ -98,7 +104,12 @@ export async function testServer(options: { dailyLimit?: number; requestLimit?: 
       async count(url, question) {
         shelf.asked.push({ url, question });
         if (shelf.failure) throw shelf.failure;
-        return shelf.answer;
+        return shelf.countFor ? shelf.countFor(question) : shelf.answer;
+      },
+      async read(url, question) {
+        shelf.read.push({ url, question });
+        if (shelf.failure) throw shelf.failure;
+        return shelf.reading;
       },
     },
     ...(options.sideCounter ? { sideCounter: options.sideCounter } : {}),

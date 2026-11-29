@@ -45,14 +45,13 @@ const COUNT_ITEM_PROPERTIES = {
   note: { type: 'string' },
 };
 
-/** Asked for only while the side-by-side test is on: what SAM 3 is told to look for. */
-const LOOK_FOR = {
-  type: 'string',
-  description: 'Two to four plain words naming one piece by its shape and colour, as you would point it out on a shelf, '
-    + 'for example "white pump bottle", "round black tin", "pink tube". No brand or product name.',
-};
+/** What SAM 3 is told to look for. Asked for by a hover count, and while the side-by-side test is on. */
+export const LOOK_FOR_GUIDE = 'Two to four plain words naming one piece by its shape and colour, as you would point it out on a shelf, '
+  + 'for example "white pump bottle", "round black tin", "pink tube". No brand or product name, and nothing that only some '
+  + 'of the pieces have.';
+const LOOK_FOR = { type: 'string', description: LOOK_FOR_GUIDE };
 
-function countSchema(withLookFor: boolean) {
+export function countSchema(withLookFor: boolean) {
   const properties = withLookFor ? { ...COUNT_ITEM_PROPERTIES, lookFor: LOOK_FOR } : COUNT_ITEM_PROPERTIES;
   return {
     type: 'object',
@@ -78,7 +77,7 @@ export type CountedItem = ProductDetails & {
   loosePieces: number;
   confidence: Confidence;
   note: string;
-  /** What one piece looks like, in a few words, for SAM 3 in the side-by-side test. Empty when it is off. Not sent to the app. */
+  /** What one piece looks like, in a few words, for SAM 3. Empty when it was not asked for. */
   lookFor: string;
 };
 
@@ -86,9 +85,8 @@ export async function analyzeCount(
   deps: Deps, shop: ShopContext, request: Record<string, unknown>,
 ): Promise<{ items: Omit<CountedItem, 'lookFor'>[]; photoNote: string; readingId?: string }> {
   const location = oneOf(request.location, 'location', shop.locations.map((place) => place.name));
-  const { images, views } = parseCountImages(request);
-  const listed = await deps.db.select({ code: products.code, name: products.name, size: products.size }).from(products)
-    .where(sql`${products.shopId} = ${shop.id} and ${products.deletedAt} is null`).orderBy(products.createdAt, products.code);
+  const { images, views } = parseCountImages(request, MAX_PHOTOS_PER_COUNT - 1);
+  const listed = await listedProducts(deps, shop);
 
   await claimClaudeCall(deps.db, deps.config.CLAUDE_DAILY_CALL_LIMIT);
   const answer = await deps.vision.ask({
@@ -120,8 +118,14 @@ export async function readProductLabel(deps: Deps, _shop: ShopContext, request: 
   return { ...cleanDetails(answer), note: clip(answer.note, 300) };
 }
 
+/** The shop's products, as a reader is shown them to match what it sees. */
+export function listedProducts(deps: Deps, shop: ShopContext) {
+  return deps.db.select({ code: products.code, name: products.name, size: products.size }).from(products)
+    .where(sql`${products.shopId} = ${shop.id} and ${products.deletedAt} is null`).orderBy(products.createdAt, products.code);
+}
+
 /** `views` is how many of the photos show the stock to count; `detailPhotoCount` how many close-ups follow them. */
-function countQuestion(location: string, listed: readonly { code: string; name: string; size: string }[], views: number, detailPhotoCount: number): string {
+export function countQuestion(location: string, listed: readonly { code: string; name: string; size: string }[], views: number, detailPhotoCount: number): string {
   const list = listed.length === 0
     ? '(empty: every product is unknown)'
     : listed.map((product) => [product.code, product.name, product.size || 'size unknown'].join(' | ')).join('\n');
@@ -140,8 +144,8 @@ function countTask(views: number, detailPhotoCount: number): string {
     : `${DETAIL_PHOTOS_GUIDE}\n\nCount the stock in photo 1 and record the details shown in all ${detailPhotoCount + 1} photos.`;
 }
 
-/** Claude's answer is untrusted input: codes are checked against the list and numbers are bounded. */
-function cleanCountAnswer(answer: unknown, knownCodes: readonly string[]): { items: CountedItem[]; photoNote: string } {
+/** A reader's answer is untrusted input: codes are checked against the list and numbers are bounded. */
+export function cleanCountAnswer(answer: unknown, knownCodes: readonly string[]): { items: CountedItem[]; photoNote: string } {
   if (!isRecord(answer) || !Array.isArray(answer.items)) {
     throw new AppError('claude_unavailable', 'The photo could not be read this time. Try the photo again.');
   }
@@ -205,17 +209,16 @@ function cleanCount(value: unknown): number {
  * or `countViews` views of it from a video taken around it. An older app sends one `image`, or
  * `images` without `countViews`.
  */
-function parseCountImages(request: Record<string, unknown>): { images: EncodedImage[]; views: number } {
+export function parseCountImages(request: Record<string, unknown>, mostDetails: number): { images: EncodedImage[]; views: number } {
   if (request.images === undefined || request.images === null) return { images: [parseImage(request.image)], views: 1 };
 
   const views = request.countViews === undefined || request.countViews === null ? 1 : request.countViews;
   if (typeof views !== 'number' || !Number.isInteger(views) || views < 1 || views > MAX_COUNT_VIEWS) {
     throw new AppError('invalid_request', `A count takes 1 to ${MAX_COUNT_VIEWS} views of the stock.`);
   }
-  const mostDetails = MAX_PHOTOS_PER_COUNT - 1;
   if (!Array.isArray(request.images) || request.images.length < views || request.images.length > views + mostDetails) {
     throw new AppError('invalid_request', views === 1
-      ? `Send 1 to ${MAX_PHOTOS_PER_COUNT} photos: one to count and up to ${mostDetails} for details.`
+      ? `Send 1 to ${mostDetails + 1} photos: one to count and up to ${mostDetails} for details.`
       : `Send the ${views} views of the stock, and up to ${mostDetails} photos for details.`);
   }
   return { images: request.images.map(parseImage), views };

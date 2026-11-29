@@ -6,6 +6,7 @@ import { sameSecret } from '../lib/secret.ts';
 import { clip, isRecord } from '../lib/text.ts';
 import { parseImage } from '../photos/store.ts';
 import type { ShopContext } from '../shop/context.ts';
+import { photoLabel, type VisionQuestion } from './model.ts';
 
 // The shelf counter: SAM 3 running on the shop's own Mac (the shelf-counter project), which finds
 // every item in a photo that matches a few words or one marked example. A phone on the app's https
@@ -18,10 +19,16 @@ export type ShelfItem = { box: [number, number, number, number]; score: number }
 export type ShelfAnswer = { items: ShelfItem[]; threshold: number };
 export type ShelfQuestion = { image: string; phrase: string; example: number[] | null };
 /** What asks the Mac. Plain HTTP in production; a stand-in in tests. */
-export type ShelfClient = { count(url: string, question: ShelfQuestion): Promise<ShelfAnswer> };
+export type ShelfClient = {
+  count(url: string, question: ShelfQuestion): Promise<ShelfAnswer>;
+  /** Has the free model on the Mac read the photos, in place of Claude. The answer is unchecked, as Claude's is. */
+  read(url: string, question: VisionQuestion): Promise<unknown>;
+};
 
 /** A count takes a few seconds. Past this the Mac is asleep, off, or its tunnel has gone. */
 const SHELF_TIMEOUT_MS = 30_000;
+/** Reading six close-ups takes the Mac's model the better part of a minute. */
+const READ_TIMEOUT_MS = 240_000;
 /** What the counter accepts at most (shelf-counter/counter/server.py). */
 const MOST_PHRASE_CHARS = 60;
 const MOST_ITEMS = 500;
@@ -30,28 +37,39 @@ const MOST_URL_CHARS = 300;
 const OFF = 'The shelf counter on the Mac did not answer. Check that it is running there (uv run shelf-counter --online) and that the Mac is awake.';
 
 export function httpShelfClient(secret: string): ShelfClient {
+  /** Posts to the Mac and returns its reply, with every way it can fail turned into words for the counter. */
+  const post = async (address: string, payload: unknown, timeoutMs: number): Promise<unknown> => {
+    let response: Response;
+    try {
+      response = await fetch(address, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${secret}` },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch {
+      throw new AppError('counter_unavailable', OFF);
+    }
+    const body: unknown = await response.json().catch(() => null);
+    const said = isRecord(body) && typeof body.detail === 'string' ? clip(body.detail, 200) : '';
+    // The counter's own words for a photo or example it could not use.
+    if (response.status === 400 && said !== '') throw new AppError('invalid_request', said);
+    if (response.status === 401) {
+      throw new AppError('not_configured', 'The Mac\'s shelf counter refused the server. SHELF_COUNTER_SECRET must be the same on the Mac and on the server.');
+    }
+    // 500 and 503 carry the Mac's own reason: a photo it failed on, or no model to read details with.
+    if (!response.ok) throw new AppError('counter_unavailable', [500, 503].includes(response.status) && said !== '' ? said : OFF);
+    return body;
+  };
   return {
     async count(url, question) {
-      let response: Response;
-      try {
-        response = await fetch(`${url}/api/count`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', authorization: `Bearer ${secret}` },
-          body: JSON.stringify(question),
-          signal: AbortSignal.timeout(SHELF_TIMEOUT_MS),
-        });
-      } catch {
-        throw new AppError('counter_unavailable', OFF);
-      }
-      const body: unknown = await response.json().catch(() => null);
-      const said = isRecord(body) && typeof body.detail === 'string' ? clip(body.detail, 200) : '';
-      // The counter's own words for a photo or example it could not use.
-      if (response.status === 400 && said !== '') throw new AppError('invalid_request', said);
-      if (response.status === 401) {
-        throw new AppError('not_configured', 'The Mac\'s shelf counter refused the server. SHELF_COUNTER_SECRET must be the same on the Mac and on the server.');
-      }
-      if (!response.ok) throw new AppError('counter_unavailable', response.status === 500 && said !== '' ? said : OFF);
-      return parseShelfAnswer(body);
+      return parseShelfAnswer(await post(`${url}/api/count`, question, SHELF_TIMEOUT_MS));
+    },
+    async read(url, { instructions, question, images, views, schema }) {
+      const photos = images.map((image, index) => ({ label: images.length > 1 ? photoLabel(index, views) : '', data: image.data, mediaType: image.mediaType }));
+      const body = await post(`${url}/api/read`, { instructions, question, photos, schema }, READ_TIMEOUT_MS);
+      if (!isRecord(body) || !isRecord(body.answer)) throw new AppError('counter_unavailable', 'The Mac sent an answer the server could not read. Try again.');
+      return body.answer;
     },
   };
 }
@@ -113,14 +131,18 @@ function parseExample(value: unknown): number[] | null {
   return value as number[];
 }
 
+/** Where the shop's counter last said it was. */
+export async function shelfCounterUrl(deps: Deps, shop: ShopContext): Promise<string> {
+  const [counter] = await deps.db.select({ url: shelfCounters.url }).from(shelfCounters).where(eq(shelfCounters.shopId, shop.id));
+  if (!counter) throw new AppError('not_configured', 'No shelf counter has been set up yet. Start it on the Mac with: uv run shelf-counter --online');
+  return counter.url;
+}
+
 /** Counts the items in one photo that match a few words, a marked example, or both. Nothing is saved. */
 export async function shelfCount(deps: Deps, shop: ShopContext, request: Record<string, unknown>): Promise<ShelfAnswer> {
   const image = parseImage(request.image);
   const phrase = clip(request.phrase, MOST_PHRASE_CHARS);
   const example = parseExample(request.example);
   if (phrase === '' && example === null) throw new AppError('invalid_request', 'Say what to count, or mark one item on the photo.');
-
-  const [counter] = await deps.db.select({ url: shelfCounters.url }).from(shelfCounters).where(eq(shelfCounters.shopId, shop.id));
-  if (!counter) throw new AppError('not_configured', 'No shelf counter has been set up yet. Start it on the Mac with: uv run shelf-counter --online');
-  return deps.shelf.count(counter.url, { image: image.data, phrase, example });
+  return deps.shelf.count(await shelfCounterUrl(deps, shop), { image: image.data, phrase, example });
 }
