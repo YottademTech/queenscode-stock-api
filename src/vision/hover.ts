@@ -7,6 +7,7 @@ import type { ShopContext } from '../shop/context.ts';
 import type { Confidence } from '../stocktake/counts.ts';
 import { COUNT_INSTRUCTIONS } from './prompts.ts';
 import { LOOK_FOR_GUIDE, MAX_COUNT_VIEWS, cleanCountAnswer, countQuestion, countSchema, listedProducts, parseCountImages, type CountedItem } from './reader.ts';
+import { recordVisionRead } from './reads.ts';
 import { shelfCounterUrl, type ShelfAnswer } from './shelf.ts';
 
 // The hover count. The counter hovers the phone over one product's stock, in a video, then takes
@@ -55,6 +56,7 @@ export async function hoverLook(deps: Deps, shop: ShopContext, request: Record<s
   const found = await countViews(deps, url, views, phrase);
   const counts = found.map(piecesIn);
   const view = counts.indexOf(Math.max(...counts));
+  await recordVisionRead(deps, shop, views.length);
   return { phrase, counts, view, answer: found[view] as ShelfAnswer };
 }
 
@@ -103,6 +105,8 @@ export async function analyzeHover(deps: Deps, shop: ShopContext, request: Recor
     effort: 'high',
   });
   const read = cleanCountAnswer(answer, listed.map((product) => product.code));
+  // The one view and every close-up were read; views counted here, for want of a look, are images read too.
+  await recordVisionRead(deps, shop, 1 + details.length + (fromLook ? 0 : stock.length));
 
   if (fromLook) {
     // The count was made, and perhaps checked, before the close-ups: it goes on the product the reader found.

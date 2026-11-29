@@ -8,7 +8,7 @@ import { loadShop, type ShopContext } from '../shop/context.ts';
 import { saveAdjustment } from '../stocktake/adjustments.ts';
 import { bootstrap } from '../stocktake/bootstrap.ts';
 import { saveCounts } from '../stocktake/counts.ts';
-import { readDashboard } from '../stocktake/dashboard.ts';
+import { readDashboard, readEntriesOn } from '../stocktake/dashboard.ts';
 import { readStock } from '../stocktake/stock.ts';
 import { analyzeHover, hoverLook } from '../vision/hover.ts';
 import { analyzeCount, readProductLabel } from '../vision/reader.ts';
@@ -25,6 +25,7 @@ const ACTIONS: Record<string, { run: Handler; writes: boolean }> = {
   bootstrap: { run: (deps, shop) => bootstrap(deps, shop, Object.keys(ACTIONS)), writes: false },
   stock: { run: (deps, shop) => readStock(deps.db, shop), writes: false },
   dashboard: { run: (deps, shop) => readDashboard(deps, shop), writes: false },
+  entriesOn: { run: readEntriesOn, writes: false },
   analyzeCount: { run: analyzeCount, writes: false },
   analyzeHover: { run: analyzeHover, writes: false },
   hoverLook: { run: hoverLook, writes: false },

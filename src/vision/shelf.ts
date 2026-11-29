@@ -7,6 +7,7 @@ import { clip, isRecord } from '../lib/text.ts';
 import { parseImage } from '../photos/store.ts';
 import type { ShopContext } from '../shop/context.ts';
 import { photoLabel, type VisionQuestion } from './model.ts';
+import { recordVisionRead } from './reads.ts';
 
 // The shelf counter: SAM 3 running on the shop's own Mac (the shelf-counter project), which finds
 // every item in a photo that matches a few words or one marked example. A phone on the app's https
@@ -154,5 +155,7 @@ export async function shelfCount(deps: Deps, shop: ShopContext, request: Record<
   const phrase = clip(request.phrase, MOST_PHRASE_CHARS);
   const example = parseExample(request.example);
   if (phrase === '' && example === null) throw new AppError('invalid_request', 'Say what to count, or mark one item on the photo.');
-  return deps.shelf.count(await shelfCounterUrl(deps, shop), { image: image.data, phrase, example });
+  const answer = await deps.shelf.count(await shelfCounterUrl(deps, shop), { image: image.data, phrase, example });
+  await recordVisionRead(deps, shop, 1);
+  return answer;
 }

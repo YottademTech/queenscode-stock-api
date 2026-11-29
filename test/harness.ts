@@ -58,7 +58,7 @@ export async function testServer(options: { dailyLimit?: number; requestLimit?: 
   shared ??= openDatabase(TEST_DATABASE_URL, 20);
   const db: Database = shared.db;
   await db.execute(sql`truncate table photo_counts, adjustments, product_photos, products, stocktakes, locations, shops, currencies,
-    handled_requests, sheet_outbox, claude_usage, count_readings, shelf_counters restart identity cascade`);
+    handled_requests, sheet_outbox, claude_usage, count_readings, shelf_counters, vision_usage restart identity cascade`);
 
   const sheet = await sheetFake(options.sheetOptions);
   const state = { sheetDown: false, sheetCalls: [] as string[] };

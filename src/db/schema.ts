@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
-  bigint, boolean, char, check, date, index, integer, jsonb, pgTable, smallint, text, timestamp, uniqueIndex, uuid,
+  bigint, boolean, char, check, date, index, integer, jsonb, pgTable, primaryKey, smallint, text, timestamp, uniqueIndex, uuid,
 } from 'drizzle-orm/pg-core';
 
 // The tables, in the order they depend on each other. `npm run db:generate` turns a change here
@@ -219,6 +219,16 @@ export const shelfCounters = pgTable('shelf_counters', {
   url: text('url').notNull(),
   registeredAt: timestamp('registered_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * How many images the shop's own computer vision (SAM 3 and the reader on its Mac) has read each
+ * day, by the shop's clock, for the admin page.
+ */
+export const visionUsage = pgTable('vision_usage', {
+  shopId: uuid('shop_id').notNull().references(() => shops.id),
+  day: date('day', { mode: 'string' }).notNull(),
+  images: integer('images').notNull(),
+}, (table) => [primaryKey({ columns: [table.shopId, table.day] })]);
 
 export const claudeUsage = pgTable('claude_usage', {
   day: date('day', { mode: 'string' }).primaryKey(),

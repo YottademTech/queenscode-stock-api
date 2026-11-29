@@ -14,11 +14,15 @@ export type StockRow = {
   status: string;
   /** CHECK when a photo count was Low confidence and no one has corrected it by hand. */
   review: string;
+  /** When the product was last counted or adjusted in this stocktake, and by whom. Null when it has not been. */
+  lastCountedAt: string | null;
+  lastCountedBy: string;
 };
 
 type Cell = {
   code: string; name: string; reorder_level: number | null; location: string;
   photo_count: number; correction: number | null; add_remove: number; any_low: boolean;
+  last_at: Date | string | null; last_by: string | null;
 };
 
 /**
@@ -53,17 +57,28 @@ export async function readStock(db: Queryable, shop: ShopContext): Promise<{ row
       from adjustments
       where stocktake_id = ${stocktake} and kind in ('add', 'remove')
       group by product_id, location_id
+    ),
+    touched as (
+      select distinct on (product_id) product_id, at, counter
+      from (
+        select product_id, created_at as at, counter from photo_counts where stocktake_id = ${stocktake}
+        union all
+        select product_id, created_at as at, counter from adjustments where stocktake_id = ${stocktake}
+      ) saved
+      order by product_id, at desc
     )
     select p.code, p.name, p.reorder_level, l.name as location,
            coalesce(counted.pieces, 0) as photo_count,
            corrected.quantity as correction,
            coalesce(moved.delta, 0) as add_remove,
-           coalesce(counted.any_low, false) as any_low
+           coalesce(counted.any_low, false) as any_low,
+           touched.at as last_at, touched.counter as last_by
     from listed p
     join locations l on l.shop_id = ${shop.id}
     left join counted on counted.product_id = p.id and counted.location_id = l.id
     left join corrected on corrected.product_id = p.id and corrected.location_id = l.id
     left join moved on moved.product_id = p.id and moved.location_id = l.id
+    left join touched on touched.product_id = p.id
     order by p.created_at, p.code, l.position
   `) as unknown as Cell[];
 
@@ -73,7 +88,10 @@ export async function readStock(db: Queryable, shop: ShopContext): Promise<{ row
   for (const cell of cells) {
     let row = rows.at(-1);
     if (!row || row.code !== cell.code) {
-      row = { code: cell.code, name: cell.name, locations: [], total: 0, photoTotal: 0, difference: 0, reorderLevel: cell.reorder_level, status: '', review: '' };
+      row = {
+        code: cell.code, name: cell.name, locations: [], total: 0, photoTotal: 0, difference: 0, reorderLevel: cell.reorder_level, status: '', review: '',
+        lastCountedAt: cell.last_at === null ? null : new Date(cell.last_at).toISOString(), lastCountedBy: cell.last_by ?? '',
+      };
       rows.push(row);
       anyLow = false;
       anyCorrection = false;

@@ -1,12 +1,16 @@
 import { sql } from 'drizzle-orm';
 import type { Deps } from '../deps.ts';
+import { AppError } from '../errors.ts';
 import { isoDay } from '../lib/text.ts';
 import type { ShopContext } from '../shop/context.ts';
+import { readVisionReads } from '../vision/reads.ts';
 import { readSideBySide } from '../vision/side.ts';
 import { readStock } from './stock.ts';
 
 /** The newest entries the admin page lists. Older ones are in the Sheet's Counts and Adjustments tabs. */
 const RECENT_ENTRIES = 60;
+/** The most entries one day's list holds. A full day of counting is a few hundred. */
+const DAY_ENTRIES = 600;
 /** A change still waiting after this long means the Sheet has stopped following. */
 const SHEET_LATE_MS = 10 * 60_000;
 
@@ -38,20 +42,9 @@ export async function readDashboard(deps: Deps, shop: ShopContext) {
   const stocktake = shop.stocktake.id;
   const today = isoDay(new Date(), shop.timeZone);
 
-  // Photo counts and entries by hand side by side, as one list of what was done.
-  const entries = sql`
-    select c.created_at as at, 'count' as kind, c.counter, c.product_id, c.location_id,
-           (c.full_cartons * coalesce(c.pack_size, p.pack_size, 0) + c.loose_pieces)::int as pieces,
-           c.confidence, c.note
-    from photo_counts c join products p on p.id = c.product_id
-    where c.stocktake_id = ${stocktake}
-    union all
-    select a.created_at, a.kind, a.counter, a.product_id, a.location_id, a.quantity, null, a.reason
-    from adjustments a
-    where a.stocktake_id = ${stocktake}
-  `;
+  const entries = entriesOf(stocktake);
 
-  const [stock, recent, counters, counted, [sheet], [usage], sideBySide] = await Promise.all([
+  const [stock, recent, counters, counted, [sheet], [usage], sideBySide, vision] = await Promise.all([
     readStock(deps.db, shop),
     deps.db.execute(sql`
       select e.at, e.kind, e.counter, p.code, p.name, l.name as location, e.pieces, e.confidence, e.note
@@ -85,6 +78,7 @@ export async function readDashboard(deps: Deps, shop: ShopContext) {
     `) as unknown as Promise<SheetRow[]>,
     deps.db.execute(sql`select calls from claude_usage where day = (now() at time zone 'utc')::date`) as unknown as Promise<{ calls: number }[]>,
     readSideBySide(deps, shop),
+    readVisionReads(deps, shop, today),
   ]);
 
   const oldestWaiting = sheet?.oldest_waiting ? new Date(sheet.oldest_waiting) : null;
@@ -108,5 +102,43 @@ export async function readDashboard(deps: Deps, shop: ShopContext) {
     claude: { usedToday: usage?.calls ?? 0, dailyLimit: deps.config.CLAUDE_DAILY_CALL_LIMIT },
     /** The test of SAM 3 against Claude, compared with what counters saved. */
     sideBySide,
+    /** How many images the shop's own computer vision has read today. */
+    vision,
   };
+}
+
+/** Photo counts and entries by hand side by side, as one list of what was done in a stocktake. */
+function entriesOf(stocktake: string) {
+  return sql`
+    select c.created_at as at, 'count' as kind, c.counter, c.product_id, c.location_id,
+           (c.full_cartons * coalesce(c.pack_size, p.pack_size, 0) + c.loose_pieces)::int as pieces,
+           c.confidence, c.note
+    from photo_counts c join products p on p.id = c.product_id
+    where c.stocktake_id = ${stocktake}
+    union all
+    select a.created_at, a.kind, a.counter, a.product_id, a.location_id, a.quantity, null, a.reason
+    from adjustments a
+    where a.stocktake_id = ${stocktake}
+  `;
+}
+
+/**
+ * Everything entered in the open stocktake on one day, by the shop's clock, the newest first: for
+ * the admin page's calendar, which reaches days the newest entries alone no longer show.
+ */
+export async function readEntriesOn(deps: Deps, shop: ShopContext, request: Record<string, unknown>): Promise<{ day: string; entries: Entry[] }> {
+  const day = request.day;
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(Date.parse(`${day}T00:00:00Z`))) {
+    throw new AppError('invalid_request', 'Choose a day.');
+  }
+  const rows = await deps.db.execute(sql`
+    select e.at, e.kind, e.counter, p.code, p.name, l.name as location, e.pieces, e.confidence, e.note
+    from (${entriesOf(shop.stocktake.id)}) e
+    join products p on p.id = e.product_id
+    join locations l on l.id = e.location_id
+    where (e.at at time zone ${shop.timeZone})::date = ${day}::date
+    order by e.at desc
+    limit ${DAY_ENTRIES}
+  `) as unknown as EntryRow[];
+  return { day, entries: rows.map((row): Entry => ({ ...row, at: new Date(row.at).toISOString(), pieces: Number(row.pieces) })) };
 }

@@ -151,3 +151,22 @@ test('codes and names are made by the same rule here and in the Apps Script, and
     expect(outcome(() => uniqueProductName(listed, { name, size })), `name for "${name}" ${size}`).toBe(outcome(() => theirName(listed, { name, size })));
   }
 });
+
+test('the stock list says when each product was last counted, and by whom', async () => {
+  const server = await testServer();
+  // The stand-in Sheet's one count, of RG-YEL, is the only thing saved so far.
+  expect(await server.stockOf('RG-BLK-500')).toMatchObject({ lastCountedAt: null, lastCountedBy: '' });
+  const before = await server.stockOf('RG-YEL');
+  expect(before.lastCountedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+  await server.post('saveCounts', saveCounts([countRow({ productCode: 'RG-BLK-500', loosePieces: 4 })], { counter: 'Kofi' }));
+  const counted = await server.stockOf('RG-BLK-500');
+  expect(counted).toMatchObject({ lastCountedBy: 'Kofi', total: 4 });
+  expect(Date.parse(counted.lastCountedAt)).toBeGreaterThan(Date.now() - 60_000);
+
+  // A later adjustment by someone else is the latest thing done to it.
+  await server.post('adjust', adjustment({ productCode: 'RG-BLK-500', type: 'add', quantity: 2, counter: 'Ama' }));
+  const adjusted = await server.stockOf('RG-BLK-500');
+  expect(adjusted).toMatchObject({ lastCountedBy: 'Ama', total: 6 });
+  expect(Date.parse(adjusted.lastCountedAt)).toBeGreaterThanOrEqual(Date.parse(counted.lastCountedAt));
+});
