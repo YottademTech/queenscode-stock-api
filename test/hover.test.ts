@@ -139,3 +139,78 @@ test('the client hands the Mac the question with each photo labelled, and passes
   reply = Response.json({ answer: 'not a form' });
   expect((await failure())?.message).toContain('could not read');
 });
+
+test('a look, the moment the video ends, says what was counted in each view and sends the outlines of the fullest', async () => {
+  const server = await hoverServer();
+  server.shelf.reading = { lookFor: '  black   pump bottle ' };
+  server.shelf.countFor = finds({ 'view 1': 12, 'view 2': 14, 'view 3': 13 });
+
+  const reply = await server.post('hoverLook', { images: [view(1), view(2), view(3)] });
+  expect(reply.ok).toBe(true);
+  expect(reply.data).toMatchObject({ phrase: 'black pump bottle', counts: [12, 14, 13], view: 1 });
+  expect(reply.data.answer.items).toHaveLength(14);
+  expect(reply.data.answer.threshold).toBe(0.7);
+
+  // The reader saw one view and was asked only for the words; SAM 3 was asked about every view.
+  expect(server.shelf.read).toHaveLength(1);
+  expect(server.shelf.read[0]?.question).toMatchObject({ images: [view(1)], schema: { required: ['lookFor'] } });
+  expect(server.shelf.asked.map((asked) => asked.question.phrase)).toEqual(['black pump bottle', 'black pump bottle', 'black pump bottle']);
+  expect(server.vision.questions).toEqual([]);
+
+  server.shelf.reading = { lookFor: '' };
+  expect((await server.post('hoverLook', { images: [view(1)] })).error).toMatchObject({ code: 'counter_unavailable', message: expect.stringContaining('could not tell what to count') });
+  expect((await server.post('hoverLook', { images: [] })).error?.code).toBe('invalid_request');
+  expect((await server.post('hoverLook', { images: Array.from({ length: 9 }, (_, n) => view(n)) })).error?.code).toBe('invalid_request');
+});
+
+test('with the count from the look, the close-ups are read and nothing is counted again', async () => {
+  const server = await hoverServer();
+  server.shelf.reading = { photoNote: '', items: [read({ lookFor: undefined, loosePieces: 9, note: '' })] };
+  const images = [view(2), detail(1), detail(2), detail(3)];
+
+  // The counter looked at the outlines and settled on 15.
+  const checked = await server.post('analyzeHover', { location: 'Shop shelf', images, countViews: 1, counted: { phrase: 'black pump bottle', counts: [12, 14, 13], checked: 15 } });
+  expect(checked.data.items).toEqual([expect.objectContaining({
+    productCode: 'RG-BLK-500', loosePieces: 15, confidence: 'High', barcode: '6034000281958',
+    note: 'Outlines counted 15 "black pump bottle", checked on the phone.', outlines: { phrase: 'black pump bottle', view: 0 },
+  })]);
+  // The reader was not asked for the words again, and SAM 3 was not asked at all.
+  expect(server.shelf.read[0]?.question.schema).not.toMatchObject({ properties: { items: { items: { required: expect.arrayContaining(['lookFor']) } } } });
+  expect(server.shelf.read[0]?.question.question).not.toContain('lookFor');
+  expect(server.shelf.asked).toEqual([]);
+
+  // The outlines were never opened: the look's own numbers stand, with how well its views agreed.
+  const unseen = await server.post('analyzeHover', { location: 'Shop shelf', images, countViews: 1, counted: { phrase: 'black pump bottle', counts: [12, 14, 13], checked: null } });
+  expect(unseen.data.items[0]).toMatchObject({ loosePieces: 14, confidence: 'Medium', note: expect.stringContaining('the most in one of 3 views (12, 14, 13)') });
+
+  // A reader that recognised nothing still returns the count the person checked, as a new product to fill in.
+  server.shelf.reading = { photoNote: 'Nothing readable.', items: [] };
+  const blank = await server.post('analyzeHover', { location: 'Shop shelf', images, countViews: 1, counted: { phrase: 'jar', counts: [4], checked: 4 } });
+  expect(blank.data).toMatchObject({ photoNote: 'Nothing readable.', items: [{ productCode: null, name: '', loosePieces: 4, confidence: 'High' }] });
+
+  for (const counted of [{ phrase: '', counts: [1], checked: null }, { phrase: 'jar', counts: [], checked: null }, { phrase: 'jar', counts: [1.5], checked: null }, { phrase: 'jar', counts: [1], checked: -2 }, 'sixteen']) {
+    expect((await server.post('analyzeHover', { location: 'Shop shelf', images, countViews: 1, counted })).error?.code, JSON.stringify(counted)).toBe('invalid_request');
+  }
+});
+
+test('a request the tunnel drops at once is sent a second time, and a slow failure is not', async () => {
+  let calls = 0;
+  vi.stubGlobal('fetch', async () => {
+    calls += 1;
+    if (calls === 1) throw new TypeError('fetch failed');
+    return Response.json({ items: [], threshold: 0.7 });
+  });
+  expect(await httpShelfClient(SHELF_SECRET).count(ADDRESS, { image: 'aGk=', phrase: 'jar', example: null })).toEqual({ items: [], threshold: 0.7 });
+  expect(calls).toBe(2);
+
+  vi.useFakeTimers();
+  let slow = 0;
+  vi.stubGlobal('fetch', async () => {
+    slow += 1;
+    vi.setSystemTime(Date.now() + 61_000);
+    throw new DOMException('timed out', 'TimeoutError');
+  });
+  await expect(httpShelfClient(SHELF_SECRET).count(ADDRESS, { image: 'aGk=', phrase: 'jar', example: null })).rejects.toMatchObject({ code: 'counter_unavailable' });
+  expect(slow).toBe(1);
+  vi.useRealTimers();
+});

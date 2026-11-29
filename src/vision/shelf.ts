@@ -20,13 +20,19 @@ export type ShelfAnswer = { items: ShelfItem[]; threshold: number };
 export type ShelfQuestion = { image: string; phrase: string; example: number[] | null };
 /** What asks the Mac. Plain HTTP in production; a stand-in in tests. */
 export type ShelfClient = {
-  count(url: string, question: ShelfQuestion): Promise<ShelfAnswer>;
+  /** `timeoutMs` is for counts asked for several at once, which the Mac works through one after another. */
+  count(url: string, question: ShelfQuestion, timeoutMs?: number): Promise<ShelfAnswer>;
   /** Has the free model on the Mac read the photos, in place of Claude. The answer is unchecked, as Claude's is. */
   read(url: string, question: VisionQuestion): Promise<unknown>;
 };
 
-/** A count takes a few seconds. Past this the Mac is asleep, off, or its tunnel has gone. */
-const SHELF_TIMEOUT_MS = 30_000;
+/**
+ * A count takes a few seconds, but a Mac short of memory can pause a minute to make room. Past
+ * this it is asleep, off, or its tunnel has gone.
+ */
+const SHELF_TIMEOUT_MS = 60_000;
+/** A request that fails this quickly never reached the Mac's models: the free tunnel dropped it, and a second try usually gets through. */
+const DROPPED_WITHIN_MS = 5_000;
 /** Reading six close-ups takes the Mac's model the better part of a minute. */
 const READ_TIMEOUT_MS = 240_000;
 /** What the counter accepts at most (shelf-counter/counter/server.py). */
@@ -38,17 +44,21 @@ const OFF = 'The shelf counter on the Mac did not answer. Check that it is runni
 
 export function httpShelfClient(secret: string): ShelfClient {
   /** Posts to the Mac and returns its reply, with every way it can fail turned into words for the counter. */
+  const send = (address: string, payload: unknown, timeoutMs: number) => fetch(address, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${secret}` },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
   const post = async (address: string, payload: unknown, timeoutMs: number): Promise<unknown> => {
     let response: Response;
+    const started = Date.now();
     try {
-      response = await fetch(address, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${secret}` },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      response = await send(address, payload, timeoutMs);
     } catch {
-      throw new AppError('counter_unavailable', OFF);
+      if (Date.now() - started > DROPPED_WITHIN_MS) throw new AppError('counter_unavailable', OFF);
+      // Counting and reading change nothing on the Mac, so asking twice is safe.
+      response = await send(address, payload, timeoutMs).catch(() => { throw new AppError('counter_unavailable', OFF); });
     }
     const body: unknown = await response.json().catch(() => null);
     const said = isRecord(body) && typeof body.detail === 'string' ? clip(body.detail, 200) : '';
@@ -62,8 +72,8 @@ export function httpShelfClient(secret: string): ShelfClient {
     return body;
   };
   return {
-    async count(url, question) {
-      return parseShelfAnswer(await post(`${url}/api/count`, question, SHELF_TIMEOUT_MS));
+    async count(url, question, timeoutMs = SHELF_TIMEOUT_MS) {
+      return parseShelfAnswer(await post(`${url}/api/count`, question, timeoutMs));
     },
     async read(url, { instructions, question, images, views, schema }) {
       const photos = images.map((image, index) => ({ label: images.length > 1 ? photoLabel(index, views) : '', data: image.data, mediaType: image.mediaType }));
