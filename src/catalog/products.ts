@@ -23,6 +23,8 @@ export type PublicProduct = ProductDetails & {
   code: string;
   packSize: number | null;
   reorderLevel: number | null;
+  /** Why it is not for sale ('expired', 'discontinued', 'challenged'), or empty when it is available. */
+  unavailable: string;
   /** Every photo, in order; `imageUrl` is the first, the one the product list shows. */
   imageUrls: string[];
   imageUrl: string;
@@ -57,6 +59,7 @@ export async function listProducts(db: Queryable, shopId: string, onlyIds?: read
       code: product.code,
       packSize: product.packSize,
       reorderLevel: product.reorderLevel,
+      unavailable: product.unavailable,
       imageUrls,
       imageUrl: imageUrls[0] ?? '',
       price: hasPrice ? majorUnits(product.priceMinor as number, decimals) : null,
@@ -132,6 +135,8 @@ export async function saveProduct(deps: Deps, shop: ShopContext, request: Record
           ...detailsButName,
           packSize: input.packSize,
           reorderLevel: input.reorderLevel,
+          // Like the price below, only written when the app said: an older app leaves it alone.
+          ...(input.unavailable === undefined ? {} : { unavailable: input.unavailable }),
           // The price is only written when one was sent: an older app leaves it alone.
           ...(plan.price ?? {}),
           version: sql`${products.version} + 1`,
@@ -140,7 +145,7 @@ export async function saveProduct(deps: Deps, shop: ShopContext, request: Record
       } else {
         const [created] = await tx.insert(products).values({
           shopId: shop.id, code: plan.code, ...pickDetails(input),
-          packSize: input.packSize, reorderLevel: input.reorderLevel, ...(plan.price ?? {}),
+          packSize: input.packSize, reorderLevel: input.reorderLevel, unavailable: input.unavailable ?? '', ...(plan.price ?? {}),
         }).returning({ id: products.id });
         productId = (created as { id: string }).id;
       }

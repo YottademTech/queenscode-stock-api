@@ -84,6 +84,8 @@ export const products = pgTable('products', {
   packSize: integer('pack_size'),
   /** Pieces at or below which the product shows REORDER. */
   reorderLevel: integer('reorder_level'),
+  /** Why the product is not for sale: 'expired', 'discontinued' or 'challenged'. Empty: it is available. */
+  unavailable: text('unavailable').notNull().default(''),
   /** Selling price per piece in the currency's minor unit, set by a person and never read off a photo. */
   priceMinor: bigint('price_minor', { mode: 'number' }),
   currencyCode: char('currency_code', { length: 3 }).references(() => currencies.code),

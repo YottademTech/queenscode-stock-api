@@ -11,7 +11,9 @@ const sheetCounts = (server: TestServer) => {
   const tab = server.sheet.workbook.get('Claude_Counts');
   return [2, 3, 4, 5, 6, 7, 8].map((row) => tab?.rowValues(row, 10) ?? []).filter((cells) => cells[2] !== '').map((cells) => [cells[1], cells[2], cells[4], cells[5], cells[6], cells[8], cells[9]]);
 };
-const withoutVersion = (products: Record<string, unknown>[]) => products.map(({ version: _version, ...product }) => product);
+// Two things the Sheet does not hold: the version, and whether a product is marked as not for sale,
+// which is kept in the database alone.
+const withoutVersion = (products: Record<string, unknown>[]) => products.map(({ version: _version, unavailable: _unavailable, ...product }) => product);
 const makeDue = (server: TestServer) => server.db.execute(sql`update sheet_outbox set next_attempt_at = now() where delivered_at is null`);
 
 test('a save returns without waiting for Google, and the Sheet then shows exactly what the database holds', async () => {

@@ -34,7 +34,15 @@ export type DetailField = (typeof DETAIL_FIELDS)[number];
 export type DetailKey = DetailField['key'];
 export type ProductDetails = Record<DetailKey, string>;
 
-export type ProductInput = ProductDetails & { code: string | null; packSize: number | null; reorderLevel: number | null };
+/** Why a product can be marked as not for sale. It stays in the list, with its stock and its counts. */
+export const UNAVAILABLE_REASONS = ['expired', 'discontinued', 'challenged'] as const;
+export type Availability = '' | (typeof UNAVAILABLE_REASONS)[number];
+
+export type ProductInput = ProductDetails & {
+  code: string | null; packSize: number | null; reorderLevel: number | null;
+  /** Empty for available, or the reason it is not. Undefined when the app did not say: an older app leaves it as it is. */
+  unavailable: Availability | undefined;
+};
 
 /** The details as text, each checked against its field's limit and format. Any may be empty. */
 export function parseDetailTexts(details: unknown, label: string): ProductDetails {
@@ -73,7 +81,16 @@ export function parseProductInput(product: unknown): ProductInput {
     code: typeof source.code === 'string' && source.code !== '' ? requiredText(source.code, 'product code', 60) : null,
     packSize: optionalWholeNumber(source.packSize, 'pack size'),
     reorderLevel: optionalWholeNumber(source.reorderLevel, 'reorder level'),
+    unavailable: parseAvailability(source.unavailable),
   };
+}
+
+function parseAvailability(value: unknown): Availability | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (value !== '' && !UNAVAILABLE_REASONS.includes(value as (typeof UNAVAILABLE_REASONS)[number])) {
+    throw new AppError('invalid_request', `A product is available, or unavailable as ${UNAVAILABLE_REASONS.join(', ')}.`);
+  }
+  return value as Availability;
 }
 
 export function pickDetails(source: ProductDetails): ProductDetails {

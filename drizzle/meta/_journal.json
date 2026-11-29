@@ -29,6 +29,13 @@
       "when": 1795925757982,
       "tag": "0003_volatile_red_ghost",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795928561403,
+      "tag": "0004_square_gertrude_yorkes",
+      "breakpoints": true
     }
   ]
 }

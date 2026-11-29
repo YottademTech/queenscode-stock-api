@@ -10,7 +10,7 @@ export type StockRow = {
   photoTotal: number;
   difference: number;
   reorderLevel: number | null;
-  /** REORDER when the total is at or below the reorder level. */
+  /** REORDER when the total is at or below the reorder level. "Unavailable: expired" and the like for a product marked as not for sale. */
   status: string;
   /** CHECK when a photo count was Low confidence and no one has corrected it by hand. */
   review: string;
@@ -20,7 +20,7 @@ export type StockRow = {
 };
 
 type Cell = {
-  code: string; name: string; reorder_level: number | null; location: string;
+  code: string; name: string; reorder_level: number | null; unavailable: string; location: string;
   photo_count: number; correction: number | null; add_remove: number; any_low: boolean;
   last_at: Date | string | null; last_by: string | null;
 };
@@ -34,7 +34,7 @@ export async function readStock(db: Queryable, shop: ShopContext): Promise<{ row
   const stocktake = shop.stocktake.id;
   const cells = await db.execute(sql`
     with listed as (
-      select id, code, name, pack_size, reorder_level, created_at
+      select id, code, name, pack_size, reorder_level, unavailable, created_at
       from products where shop_id = ${shop.id} and deleted_at is null
     ),
     counted as (
@@ -67,7 +67,7 @@ export async function readStock(db: Queryable, shop: ShopContext): Promise<{ row
       ) saved
       order by product_id, at desc
     )
-    select p.code, p.name, p.reorder_level, l.name as location,
+    select p.code, p.name, p.reorder_level, p.unavailable, l.name as location,
            coalesce(counted.pieces, 0) as photo_count,
            corrected.quantity as correction,
            coalesce(moved.delta, 0) as add_remove,
@@ -103,7 +103,9 @@ export async function readStock(db: Queryable, shop: ShopContext): Promise<{ row
     row.difference = row.total - row.photoTotal;
     anyLow ||= cell.any_low;
     anyCorrection ||= cell.correction !== null;
-    row.status = row.reorderLevel === null ? 'Set reorder level' : row.total <= row.reorderLevel ? 'REORDER' : 'OK';
+    // A product that is not for sale is not reordered, however little of it is left.
+    row.status = cell.unavailable !== '' ? `Unavailable: ${cell.unavailable}`
+      : row.reorderLevel === null ? 'Set reorder level' : row.total <= row.reorderLevel ? 'REORDER' : 'OK';
     row.review = anyLow && !anyCorrection ? 'CHECK' : '';
   }
   return { rows };

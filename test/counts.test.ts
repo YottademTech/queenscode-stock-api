@@ -1,7 +1,7 @@
 import { runInContext } from 'node:vm';
 import { expect, test } from 'vitest';
 import { makeProductCode, uniqueProductName } from '../src/catalog/names.ts';
-import { adjustment, countRow, noDetails, saveCounts, testServer } from './harness.ts';
+import { adjustment, countRow, noDetails, productSave, requestId, saveCounts, testServer } from './harness.ts';
 
 const carrotOil = { ...noDetails, name: 'QBH Carrot Oil', size: '100ml', category: 'Hair oil', barcode: '0603400012347' };
 
@@ -169,4 +169,38 @@ test('the stock list says when each product was last counted, and by whom', asyn
   const adjusted = await server.stockOf('RG-BLK-500');
   expect(adjusted).toMatchObject({ lastCountedBy: 'Ama', total: 6 });
   expect(Date.parse(adjusted.lastCountedAt)).toBeGreaterThanOrEqual(Date.parse(counted.lastCountedAt));
+});
+
+test('a product can be marked as not for sale, and is then not flagged for reorder', async () => {
+  const server = await testServer();
+  expect(await server.product('RG-YEL')).toMatchObject({ unavailable: '' });
+  const edit = async (product: Record<string, unknown>) => {
+    const current = await server.product('RG-YEL');
+    return server.post('saveProduct', { requestId: requestId(), product: { ...noDetails, ...current, ...product }, productVersion: current.version });
+  };
+
+  // Low in stock and due for reorder, while it is for sale.
+  expect((await edit({ reorderLevel: 20 })).ok).toBe(true);
+  expect(await server.stockOf('RG-YEL')).toMatchObject({ total: 8, status: 'REORDER' });
+
+  expect((await edit({ unavailable: 'discontinued' })).ok).toBe(true);
+  expect(await server.product('RG-YEL')).toMatchObject({ unavailable: 'discontinued', reorderLevel: 20 });
+  expect(await server.stockOf('RG-YEL')).toMatchObject({ total: 8, status: 'Unavailable: discontinued' });
+
+  // An app from before this says nothing about it, and the mark stays.
+  const { unavailable: _left, ...older } = await server.product('RG-YEL');
+  expect((await server.post('saveProduct', { requestId: requestId(), product: { ...noDetails, ...older, size: '300ml' }, productVersion: older.version })).ok).toBe(true);
+  expect(await server.product('RG-YEL')).toMatchObject({ unavailable: 'discontinued', size: '300ml' });
+
+  // Made available again, it is back on the reorder list.
+  expect((await edit({ unavailable: '' })).ok).toBe(true);
+  expect(await server.stockOf('RG-YEL')).toMatchObject({ status: 'REORDER' });
+
+  expect((await edit({ unavailable: 'broken' })).error).toMatchObject({ code: 'invalid_request', message: expect.stringContaining('expired, discontinued, challenged') });
+
+  // A new product can be added already marked, and the Sheet still takes it.
+  expect((await server.post('saveProduct', productSave({ unavailable: 'expired' }))).ok).toBe(true);
+  expect((await server.post('bootstrap')).data.products.find((product: { name: string }) => product.name === 'QBH Glycerin Oil')).toMatchObject({ unavailable: 'expired' });
+  await server.drainSheet();
+  expect(server.errors).toEqual([]);
 });

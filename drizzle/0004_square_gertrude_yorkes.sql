@@ -1,0 +1,1 @@
+ALTER TABLE "products" ADD COLUMN "unavailable" text DEFAULT '' NOT NULL;

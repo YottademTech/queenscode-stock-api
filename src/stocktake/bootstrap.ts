@@ -32,6 +32,8 @@ export async function bootstrap(deps: Deps, shop: ShopContext, actions: readonly
     // How much photo data one request may carry, in base64 characters, so the app sizes what it sends.
     requestLimit: deps.config.REQUEST_LIMIT_BYTES - REQUEST_OVERHEAD,
     productPhotoLimit: MAX_PHOTOS_PER_PRODUCT,
+    // This server keeps whether a product is marked as not for sale, so the app offers marking one.
+    marksUnavailable: true,
     currencies,
     // Whether the shop's Mac has ever set up a shelf counter, so the app offers counting with outlines.
     shelfCounter,
