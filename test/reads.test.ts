@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { AppError } from '../src/errors.ts';
 import { PHOTO, SHELF_SECRET, adjustment, countRow, noDetails, saveCounts, testServer } from './harness.ts';
 
 const view = (n: number) => ({ ...PHOTO, data: Buffer.from(`view ${n}`).toString('base64') });
@@ -49,4 +50,33 @@ test('the calendar lists everything entered on one day, by the shop\'s clock', a
   for (const day of ['', 'yesterday', '2026-13-40', 20261129, undefined]) {
     expect((await server.post('entriesOn', { day })).error?.code, String(day)).toBe('invalid_request');
   }
+});
+
+test('a product photo is read by the Mac where the shop has one, and by Claude where it has none', async () => {
+  const label = { ...noDetails, otherDetails: [{ label: 'Skin type', value: 'Dry' }], name: 'Amara Shea Lotion', size: '400 ml', barcode: '6034000281958', expiry: '2028-08', note: 'Clear label.' };
+
+  // No Mac set up: Claude reads it, and it counts against the day's Claude photos.
+  const plain = await testServer();
+  plain.vision.answer = label;
+  expect((await plain.post('readProductLabel', { image: PHOTO })).data).toMatchObject({ name: 'Amara Shea Lotion', barcode: '6034000281958', otherDetails: 'Skin type: Dry' });
+  expect(plain.vision.questions).toHaveLength(1);
+  expect(plain.shelf.read).toEqual([]);
+  expect((await plain.post('dashboard')).data).toMatchObject({ claude: { usedToday: 1 }, vision: { imagesToday: 0 } });
+
+  // With the Mac set up: its reader is asked the same question, and Claude is not asked at all.
+  const server = await testServer();
+  await server.post('registerShelfCounter', { url: 'https://quiet-river-example.trycloudflare.com', counterSecret: SHELF_SECRET });
+  server.shelf.reading = label;
+  const reply = await server.post('readProductLabel', { image: PHOTO });
+  expect(reply.data).toMatchObject({ name: 'Amara Shea Lotion', size: '400 ml', barcode: '6034000281958', expiry: '2028-08', otherDetails: 'Skin type: Dry', note: 'Clear label.' });
+  expect(server.shelf.read).toHaveLength(1);
+  expect(server.shelf.read[0]?.question).toMatchObject({ images: [PHOTO], views: 1, question: 'Read this product photo.' });
+  expect(server.shelf.read[0]?.question.instructions).toBe(plain.vision.questions[0]?.instructions);
+  expect(server.vision.questions).toEqual([]);
+  expect((await server.post('dashboard')).data).toMatchObject({ claude: { usedToday: 0 }, vision: { imagesToday: 1 } });
+
+  // The Mac off: the read fails in plain words, and Claude is still not asked.
+  server.shelf.failure = new AppError('counter_unavailable', 'The shelf counter on the Mac did not answer.');
+  expect((await server.post('readProductLabel', { image: PHOTO })).error).toEqual({ code: 'counter_unavailable', message: 'The shelf counter on the Mac did not answer.' });
+  expect(server.vision.questions).toEqual([]);
 });

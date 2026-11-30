@@ -9,6 +9,9 @@ import { MAX_QUANTITY, oneOf } from '../lib/validate.ts';
 import { parseImage, type EncodedImage } from '../photos/store.ts';
 import type { ShopContext } from '../shop/context.ts';
 import { CONFIDENCE_LEVELS, MAX_ROWS_PER_SAVE, type Confidence } from '../stocktake/counts.ts';
+import type { VisionQuestion } from './model.ts';
+import { recordVisionRead } from './reads.ts';
+import { hasShelfCounter, shelfCounterUrl } from './shelf.ts';
 import { startSideCount } from './side.ts';
 import { COUNT_INSTRUCTIONS, DETAIL_PHOTOS_GUIDE, LABEL_INSTRUCTIONS, VIEWS_DETAIL_PHOTOS_GUIDE, VIEWS_GUIDE } from './prompts.ts';
 
@@ -102,18 +105,30 @@ export async function analyzeCount(
   return { items: items.map(({ lookFor: _, ...item }) => item), photoNote, ...(readingId ? { readingId } : {}) };
 }
 
-export async function readProductLabel(deps: Deps, _shop: ShopContext, request: Record<string, unknown>): Promise<ProductDetails & { note: string }> {
+/**
+ * Reads a product's details off one photo of it. Where the shop has its own Mac set up, the free
+ * model there reads it, and Claude is not used: with the Mac off, the read fails and says so, and
+ * does not turn to Claude unasked. A shop with no Mac set up is read by Claude.
+ */
+export async function readProductLabel(deps: Deps, shop: ShopContext, request: Record<string, unknown>): Promise<ProductDetails & { note: string }> {
   const image = parseImage(request.image);
-
-  await claimClaudeCall(deps.db, deps.config.CLAUDE_DAILY_CALL_LIMIT);
-  const answer = await deps.vision.ask({
+  const question: VisionQuestion = {
     instructions: LABEL_INSTRUCTIONS,
     question: 'Read this product photo.',
     images: [image],
     views: 1,
     schema: LABEL_SCHEMA,
     effort: 'medium',
-  });
+  };
+
+  let answer: unknown;
+  if (await hasShelfCounter(deps, shop)) {
+    answer = await deps.shelf.read(await shelfCounterUrl(deps, shop), question);
+    await recordVisionRead(deps, shop, 1);
+  } else {
+    await claimClaudeCall(deps.db, deps.config.CLAUDE_DAILY_CALL_LIMIT);
+    answer = await deps.vision.ask(question);
+  }
   if (!isRecord(answer)) throw new AppError('claude_unavailable', 'The photo could not be read this time. Try the photo again.');
   return { ...cleanDetails(answer), note: clip(answer.note, 300) };
 }
