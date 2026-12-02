@@ -10,7 +10,7 @@ import { bootstrap } from '../stocktake/bootstrap.ts';
 import { saveCounts } from '../stocktake/counts.ts';
 import { readDashboard, readEntriesOn } from '../stocktake/dashboard.ts';
 import { readStock } from '../stocktake/stock.ts';
-import { analyzeHover, hoverLook } from '../vision/hover.ts';
+import { analyzeDetails, analyzeHover, hoverLook } from '../vision/hover.ts';
 import { analyzeCount, readProductLabel } from '../vision/reader.ts';
 import { registerShelfCounter, shelfCount } from '../vision/shelf.ts';
 
@@ -29,6 +29,7 @@ const ACTIONS: Record<string, { run: Handler; writes: boolean }> = {
   analyzeCount: { run: analyzeCount, writes: false },
   analyzeHover: { run: analyzeHover, writes: false },
   hoverLook: { run: hoverLook, writes: false },
+  analyzeDetails: { run: analyzeDetails, writes: false },
   readProductLabel: { run: readProductLabel, writes: false },
   shelfCount: { run: shelfCount, writes: false },
   // Changes no stock, so there is nothing for the Sheet.

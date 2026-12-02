@@ -214,3 +214,60 @@ test('a request the tunnel drops at once is sent a second time, and a slow failu
   expect(slow).toBe(1);
   vi.useRealTimers();
 });
+
+test('details only: the Mac reads up to six close-ups of one item, and the count is left for a person', async () => {
+  const server = await hoverServer();
+  // The reader counted anyway, and named two products: the row keeps the first, with no count.
+  server.shelf.reading = { photoNote: 'Clear labels.', items: [read({ loosePieces: 4, fullCartons: 1, packSize: 12 }), read({ productCode: 'OTHER' })] };
+  const closeUps = [1, 2, 3].map(detail);
+
+  const reply = await server.post('analyzeDetails', { location: 'Shop shelf', images: closeUps });
+  expect(reply.ok).toBe(true);
+  expect(reply.data).toEqual({
+    photoNote: 'Clear labels.',
+    items: [expect.objectContaining({ productCode: 'RG-BLK-500', barcode: '6034000281958', expiry: '2028-08', fullCartons: 0, packSize: null, loosePieces: 0, note: 'Back row partly hidden.' })],
+  });
+  expect(reply.data.items[0]).not.toHaveProperty('lookFor');
+
+  // The reader saw only the close-ups, each named as one, and was told nothing is to be counted.
+  const [{ question }] = server.shelf.read as [typeof server.shelf.read[number]];
+  expect(question.images).toEqual(closeUps);
+  expect(question.views).toBe(0);
+  expect(question.question).toContain('RG-BLK-500');
+  expect(question.question).toContain('Nothing is to be counted here');
+  expect(question.question).toContain('Read the 3 photos.');
+  expect(question.question).not.toContain('Count the stock');
+  // Nothing was counted by outlines, and Claude was never asked.
+  expect(server.shelf.asked).toEqual([]);
+  expect(server.vision.questions).toEqual([]);
+  expect(await server.db.execute('select * from claude_usage')).toHaveLength(0);
+  expect((await server.post('dashboard')).data.vision).toEqual({ imagesToday: 3 });
+});
+
+test('details only: a product the Mac could not name still gets a row, and the photos are held to one to six', async () => {
+  const server = await hoverServer();
+  server.shelf.reading = { photoNote: 'Too blurred to read.', items: [] };
+  const reply = await server.post('analyzeDetails', { location: 'Shop shelf', images: [detail(1)] });
+  expect(reply.data.items).toEqual([expect.objectContaining({ productCode: null, loosePieces: 0, fullCartons: 0, packSize: null })]);
+
+  for (const images of [[], [1, 2, 3, 4, 5, 6, 7].map(detail)]) {
+    expect((await server.post('analyzeDetails', { location: 'Shop shelf', images })).error).toEqual({ code: 'invalid_request', message: 'Send 1 to 6 close-ups of the item.' });
+  }
+  expect((await server.post('analyzeDetails', { location: 'Nowhere', images: [detail(1)] })).error?.code).toBe('invalid_request');
+});
+
+test('details only: with the Mac off or never set up it fails in plain words, and nothing falls back to Claude', async () => {
+  const unset = await testServer();
+  expect((await unset.post('analyzeDetails', { location: 'Shop shelf', images: [detail(1)] })).error?.code).toBe('not_configured');
+
+  const server = await hoverServer();
+  server.shelf.failure = new AppError('counter_unavailable', 'The shelf counter on the Mac did not answer.');
+  expect((await server.post('analyzeDetails', { location: 'Shop shelf', images: [detail(1)] })).error).toEqual({ code: 'counter_unavailable', message: 'The shelf counter on the Mac did not answer.' });
+  expect(server.vision.questions).toEqual([]);
+});
+
+test('close-ups sent without any stock are named as close-ups', async () => {
+  const { photoLabel } = await import('../src/vision/model.ts');
+  expect([0, 1, 2].map((index) => photoLabel(index, 0))).toEqual(['Close-up 1 of the item:', 'Close-up 2 of the item:', 'Close-up 3 of the item:']);
+  expect(photoLabel(0, 1)).toBe('Photo 1, the count photo:');
+});

@@ -5,7 +5,7 @@ import { MAX_QUANTITY, oneOf } from '../lib/validate.ts';
 import { parseImage, type EncodedImage } from '../photos/store.ts';
 import type { ShopContext } from '../shop/context.ts';
 import type { Confidence } from '../stocktake/counts.ts';
-import { COUNT_INSTRUCTIONS } from './prompts.ts';
+import { COUNT_INSTRUCTIONS, DETAILS_ONLY_GUIDE } from './prompts.ts';
 import { LOOK_FOR_GUIDE, MAX_COUNT_VIEWS, cleanCountAnswer, countQuestion, countSchema, listedProducts, parseCountImages, type CountedItem } from './reader.ts';
 import { recordVisionRead } from './reads.ts';
 import { shelfCounterUrl, type ShelfAnswer } from './shelf.ts';
@@ -129,6 +129,35 @@ export async function analyzeHover(deps: Deps, shop: ShopContext, request: Recor
 }
 
 const NOT_OUTLINED = 'This is the reader\'s count from one view, not counted by outlines. Count by hand.';
+
+/**
+ * Details only: close-ups of one item, read on the shop's Mac, and no count. A person counts the
+ * stock and types the number in on the phone; the item comes back with none, for them to fill in.
+ * Like the hover count, it never goes to Claude.
+ */
+export async function analyzeDetails(deps: Deps, shop: ShopContext, request: Record<string, unknown>): Promise<{ items: HoverItem[]; photoNote: string }> {
+  const location = oneOf(request.location, 'location', shop.locations.map((place) => place.name));
+  if (!Array.isArray(request.images) || request.images.length < 1 || request.images.length > MAX_HOVER_DETAILS) {
+    throw new AppError('invalid_request', `Send 1 to ${MAX_HOVER_DETAILS} close-ups of the item.`);
+  }
+  const images = request.images.map(parseImage);
+  const [url, listed] = await Promise.all([shelfCounterUrl(deps, shop), listedProducts(deps, shop)]);
+  const answer = await deps.shelf.read(url, {
+    instructions: COUNT_INSTRUCTIONS,
+    // Said in the question, not only in the form: the Mac's model is held to the form's shape but not shown what it says.
+    question: `${countQuestion(location, listed, 1, 0).replace(/Count the stock in this photo\.$/, '')}${DETAILS_ONLY_GUIDE}\n\nRead the ${images.length === 1 ? 'photo' : `${images.length} photos`}.`,
+    images,
+    views: 0,
+    schema: countSchema(false),
+    effort: 'high',
+  });
+  const read = cleanCountAnswer(answer, listed.map((product) => product.code));
+  await recordVisionRead(deps, shop, images.length);
+  // One item, whatever the reader said: a product it could not name still gets a row, for the person to fill in.
+  const [first] = read.items.length > 0 ? read.items : cleanCountAnswer({ items: [{}] }, []).items;
+  const { lookFor: _, ...item } = first as CountedItem;
+  return { items: [{ ...item, fullCartons: 0, packSize: null, loosePieces: 0 }], photoNote: read.photoNote };
+}
 
 type Item = Omit<CountedItem, 'lookFor'>;
 

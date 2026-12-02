@@ -66,6 +66,8 @@ export function photoBlocks(images: readonly EncodedImage[], views: number): Ant
 }
 
 export function photoLabel(index: number, views: number): string {
+  // No stock at all: every photo is a close-up of one item (details only).
+  if (views === 0) return `Close-up ${index + 1} of the item:`;
   if (views > 1) return index < views ? `View ${index + 1} of ${views} of the stock:` : `Detail photo ${index - views + 1}:`;
   return `Photo ${index + 1}${index === 0 ? ', the count photo:' : ', a detail photo:'}`;
 }
