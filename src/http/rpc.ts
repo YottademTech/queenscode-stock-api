@@ -10,6 +10,7 @@ import { bootstrap } from '../stocktake/bootstrap.ts';
 import { saveCounts } from '../stocktake/counts.ts';
 import { readDashboard, readEntriesOn } from '../stocktake/dashboard.ts';
 import { readStock } from '../stocktake/stock.ts';
+import { setPhotoReader } from '../vision/choice.ts';
 import { analyzeDetails, analyzeHover, hoverLook } from '../vision/hover.ts';
 import { analyzeCount, readProductLabel } from '../vision/reader.ts';
 import { registerShelfCounter, shelfCount } from '../vision/shelf.ts';
@@ -34,6 +35,8 @@ const ACTIONS: Record<string, { run: Handler; writes: boolean }> = {
   shelfCount: { run: shelfCount, writes: false },
   // Changes no stock, so there is nothing for the Sheet.
   registerShelfCounter: { run: registerShelfCounter, writes: false },
+  // The owner's desktop app choosing who reads photos; nothing for the Sheet either.
+  setPhotoReader: { run: setPhotoReader, writes: false },
   saveCounts: { run: saveCounts, writes: true },
   saveProduct: { run: saveProduct, writes: true },
   deleteProduct: { run: deleteProduct, writes: true },

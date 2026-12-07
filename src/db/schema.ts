@@ -223,6 +223,19 @@ export const shelfCounters = pgTable('shelf_counters', {
 });
 
 /**
+ * What reads the shop's photos (product labels and photo counts): Claude, or the free model on the
+ * shop's Mac. The owner's desktop app sets it. No row: labels go to the Mac when one is set up,
+ * counts to Claude, as before there was a choice. One per shop.
+ */
+export const photoReaders = pgTable('photo_readers', {
+  shopId: uuid('shop_id').primaryKey().references(() => shops.id),
+  reader: text('reader').notNull(),
+  /** With the Mac chosen: when it cannot answer, Claude reads the photo instead of the read failing. */
+  claudeFallback: boolean('claude_fallback').notNull().default(false),
+  setAt: timestamp('set_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [check('photo_readers_reader', sql`${table.reader} in ('claude', 'local')`)]);
+
+/**
  * How many images the shop's own computer vision (SAM 3 and the reader on its Mac) has read each
  * day, by the shop's clock, for the admin page.
  */

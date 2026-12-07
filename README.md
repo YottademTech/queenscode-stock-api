@@ -39,7 +39,7 @@ src/
   shop/           which shop, its places and its open stocktake
   catalog/        products, their details, names and codes, prices
   stocktake/      photo counts, hand entries, the stock figures, what the app loads on opening
-  vision/         what Claude is asked and how its answer is checked
+  vision/         what Claude or the shop's Mac is asked, who reads (choice.ts), and how answers are checked
   photos/         where product photos are kept
   sheet/          the copy to the Google Sheet (events, worker, gateway) and the first import from it
   scripts/        commands: db:setup, import:sheet, stocktake
@@ -179,6 +179,11 @@ the same settings. There the server stays running and has no size limit on reque
 - **Deleting a product** hides it and what was counted for it. The rows are kept in the database.
 - **Product codes** that Google Sheets would read as a date or a number (`SEP-30`, `12-5`) get a
   `P-` in front when they are made.
+- **Who reads photos** (product labels and photo counts) is the owner's choice, made in the desktop
+  app's Settings: Claude, or the free model on the shop's Mac, optionally falling back to Claude when
+  the Mac cannot answer. The desktop proves itself with `SHELF_COUNTER_SECRET`, which phones never
+  hold. Until a choice is made, labels go to the Mac when one is set up and counts go to Claude. The
+  hover count always uses the Mac.
 - **Sign-in is unchanged:** the shared secret and the code on the phone. Accounts per staff member
   are the next step, and the server is where they will live.
 

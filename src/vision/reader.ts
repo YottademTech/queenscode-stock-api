@@ -10,14 +10,13 @@ import { parseImage, type EncodedImage } from '../photos/store.ts';
 import type { ShopContext } from '../shop/context.ts';
 import { CONFIDENCE_LEVELS, MAX_ROWS_PER_SAVE, type Confidence } from '../stocktake/counts.ts';
 import type { VisionQuestion } from './model.ts';
-import { recordVisionRead } from './reads.ts';
-import { hasShelfCounter, shelfCounterUrl } from './shelf.ts';
+import { askReader } from './choice.ts';
 import { startSideCount } from './side.ts';
 import { COUNT_INSTRUCTIONS, DETAIL_PHOTOS_GUIDE, LABEL_INSTRUCTIONS, VIEWS_DETAIL_PHOTOS_GUIDE, VIEWS_GUIDE } from './prompts.ts';
 
 // Reading photos. Nothing is saved here: the counter reviews every row first.
 
-/** One count photo plus detail photos (front, back, markings) that Claude reads in the same request. */
+/** One count photo plus detail photos (front, back, markings), read together in one request. */
 export const MAX_PHOTOS_PER_COUNT = 4;
 /**
  * Views of the same stock that one count may hold: the moments the app keeps from a video taken
@@ -91,24 +90,29 @@ export async function analyzeCount(
   const { images, views } = parseCountImages(request, MAX_PHOTOS_PER_COUNT - 1);
   const listed = await listedProducts(deps, shop);
 
-  await claimClaudeCall(deps.db, deps.config.CLAUDE_DAILY_CALL_LIMIT);
-  const answer = await deps.vision.ask({
+  const question: VisionQuestion = {
     instructions: COUNT_INSTRUCTIONS,
     question: countQuestion(location, listed, views, images.length - views),
     images,
     views,
-    schema: countSchema(deps.sideCounter !== undefined),
+    schema: countSchema(false),
     effort: 'high',
+  };
+  // Claude is also asked what one piece looks like when the side-by-side test is on.
+  const { answer, by } = await askReader(deps, shop, 'count', question, async () => {
+    await claimClaudeCall(deps.db, deps.config.CLAUDE_DAILY_CALL_LIMIT);
+    return deps.vision.ask({ ...question, schema: countSchema(deps.sideCounter !== undefined) });
   });
   const { items, photoNote } = cleanCountAnswer(answer, listed.map((product) => product.code));
-  const readingId = await startSideCount(deps, shop, deps.config.CLAUDE_MODEL, items, images.slice(0, views));
+  // The side-by-side test compares SAM 3 with Claude, so it runs only on what Claude read.
+  const readingId = by === 'claude' ? await startSideCount(deps, shop, deps.config.CLAUDE_MODEL, items, images.slice(0, views)) : undefined;
   return { items: items.map(({ lookFor: _, ...item }) => item), photoNote, ...(readingId ? { readingId } : {}) };
 }
 
 /**
- * Reads a product's details off one photo of it. Where the shop has its own Mac set up, the free
- * model there reads it, and Claude is not used: with the Mac off, the read fails and says so, and
- * does not turn to Claude unasked. A shop with no Mac set up is read by Claude.
+ * Reads a product's details off one photo of it, with the reader the owner chose (`askReader`).
+ * With the Mac chosen and off, the read fails and says so, and turns to Claude only where the owner
+ * allowed it.
  */
 export async function readProductLabel(deps: Deps, shop: ShopContext, request: Record<string, unknown>): Promise<ProductDetails & { note: string }> {
   const image = parseImage(request.image);
@@ -121,14 +125,10 @@ export async function readProductLabel(deps: Deps, shop: ShopContext, request: R
     effort: 'medium',
   };
 
-  let answer: unknown;
-  if (await hasShelfCounter(deps, shop)) {
-    answer = await deps.shelf.read(await shelfCounterUrl(deps, shop), question);
-    await recordVisionRead(deps, shop, 1);
-  } else {
+  const { answer } = await askReader(deps, shop, 'label', question, async () => {
     await claimClaudeCall(deps.db, deps.config.CLAUDE_DAILY_CALL_LIMIT);
-    answer = await deps.vision.ask(question);
-  }
+    return deps.vision.ask(question);
+  });
   if (!isRecord(answer)) throw new AppError('claude_unavailable', 'The photo could not be read this time. Try the photo again.');
   return { ...cleanDetails(answer), note: clip(answer.note, 300) };
 }
