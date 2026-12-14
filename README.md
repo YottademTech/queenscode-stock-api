@@ -179,11 +179,12 @@ the same settings. There the server stays running and has no size limit on reque
 - **Deleting a product** hides it and what was counted for it. The rows are kept in the database.
 - **Product codes** that Google Sheets would read as a date or a number (`SEP-30`, `12-5`) get a
   `P-` in front when they are made.
-- **Who reads photos** (product labels and photo counts) is the owner's choice, made in the desktop
-  app's Settings: Claude, or the free model on the shop's Mac, optionally falling back to Claude when
-  the Mac cannot answer. The desktop proves itself with `SHELF_COUNTER_SECRET`, which phones never
-  hold. Until a choice is made, labels go to the Mac when one is set up and counts go to Claude. The
-  hover count always uses the Mac.
+- **Who reads photos** (product labels, photo counts and Details only) is the admin's switch, on the
+  app's Admin page and in the desktop app's Settings: Claude, or the free model on the shop's Mac,
+  optionally falling back to Claude when the Mac cannot answer. It is for the times the Mac is not
+  serving its model. The app's secret is enough to switch: Claude stays under the daily limit, and
+  the Mac is the one that set itself up with `SHELF_COUNTER_SECRET`. Claude reads until the admin
+  switches to the Mac. The hover count always uses the Mac: only it can count by outlines.
 - **Sign-in is unchanged:** the shared secret and the code on the phone. Accounts per staff member
   are the next step, and the server is where they will live.
 

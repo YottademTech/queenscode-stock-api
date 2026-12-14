@@ -217,6 +217,7 @@ test('a request the tunnel drops at once is sent a second time, and a slow failu
 
 test('details only: the Mac reads up to six close-ups of one item, and the count is left for a person', async () => {
   const server = await hoverServer();
+  await server.post('setPhotoReader', { reader: 'local' });
   // The reader counted anyway, and named two products: the row keeps the first, with no count.
   server.shelf.reading = { photoNote: 'Clear labels.', items: [read({ loosePieces: 4, fullCartons: 1, packSize: 12 }), read({ productCode: 'OTHER' })] };
   const closeUps = [1, 2, 3].map(detail);
@@ -246,6 +247,7 @@ test('details only: the Mac reads up to six close-ups of one item, and the count
 
 test('details only: a product the Mac could not name still gets a row, and the photos are held to one to six', async () => {
   const server = await hoverServer();
+  await server.post('setPhotoReader', { reader: 'local' });
   server.shelf.reading = { photoNote: 'Too blurred to read.', items: [] };
   const reply = await server.post('analyzeDetails', { location: 'Shop shelf', images: [detail(1)] });
   expect(reply.data.items).toEqual([expect.objectContaining({ productCode: null, loosePieces: 0, fullCartons: 0, packSize: null })]);
@@ -256,11 +258,13 @@ test('details only: a product the Mac could not name still gets a row, and the p
   expect((await server.post('analyzeDetails', { location: 'Nowhere', images: [detail(1)] })).error?.code).toBe('invalid_request');
 });
 
-test('details only: with the Mac off or never set up it fails in plain words, and nothing falls back to Claude', async () => {
+test('details only: with the Mac chosen and off or never set up it fails in plain words, and nothing falls back to Claude', async () => {
   const unset = await testServer();
+  await unset.post('setPhotoReader', { reader: 'local' });
   expect((await unset.post('analyzeDetails', { location: 'Shop shelf', images: [detail(1)] })).error?.code).toBe('not_configured');
 
   const server = await hoverServer();
+  await server.post('setPhotoReader', { reader: 'local' });
   server.shelf.failure = new AppError('counter_unavailable', 'The shelf counter on the Mac did not answer.');
   expect((await server.post('analyzeDetails', { location: 'Shop shelf', images: [detail(1)] })).error).toEqual({ code: 'counter_unavailable', message: 'The shelf counter on the Mac did not answer.' });
   expect(server.vision.questions).toEqual([]);

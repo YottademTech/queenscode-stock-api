@@ -39,7 +39,7 @@ export async function bootstrap(deps: Deps, shop: ShopContext, actions: readonly
     currencies,
     // Whether the shop's Mac has ever set up a shelf counter, so the app offers counting with outlines.
     shelfCounter,
-    // Who reads photos, as the owner chose in the desktop app: claude, local (the Mac) or auto.
+    // Who reads photos, by the admin's switch: claude, or local (the shop's Mac).
     photoReader,
     // What this server can do, so the app only offers what will work.
     actions,

@@ -99,7 +99,7 @@ export async function analyzeCount(
     effort: 'high',
   };
   // Claude is also asked what one piece looks like when the side-by-side test is on.
-  const { answer, by } = await askReader(deps, shop, 'count', question, async () => {
+  const { answer, by } = await askReader(deps, shop, question, async () => {
     await claimClaudeCall(deps.db, deps.config.CLAUDE_DAILY_CALL_LIMIT);
     return deps.vision.ask({ ...question, schema: countSchema(deps.sideCounter !== undefined) });
   });
@@ -125,7 +125,7 @@ export async function readProductLabel(deps: Deps, shop: ShopContext, request: R
     effort: 'medium',
   };
 
-  const { answer } = await askReader(deps, shop, 'label', question, async () => {
+  const { answer } = await askReader(deps, shop, question, async () => {
     await claimClaudeCall(deps.db, deps.config.CLAUDE_DAILY_CALL_LIMIT);
     return deps.vision.ask(question);
   });
@@ -243,7 +243,7 @@ export function parseCountImages(request: Record<string, unknown>, mostDetails: 
  * Counts this call against today's limit, in one statement, so any number of phones asking at the
  * same moment are counted exactly. Refuses once the limit is reached.
  */
-async function claimClaudeCall(db: Database, dailyLimit: number): Promise<void> {
+export async function claimClaudeCall(db: Database, dailyLimit: number): Promise<void> {
   const claimed = await db.execute(sql`
     insert into claude_usage (day, calls) values ((now() at time zone 'utc')::date, 1)
     on conflict (day) do update set calls = claude_usage.calls + 1 where claude_usage.calls < ${dailyLimit}

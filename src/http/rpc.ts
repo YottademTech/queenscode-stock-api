@@ -35,7 +35,7 @@ const ACTIONS: Record<string, { run: Handler; writes: boolean }> = {
   shelfCount: { run: shelfCount, writes: false },
   // Changes no stock, so there is nothing for the Sheet.
   registerShelfCounter: { run: registerShelfCounter, writes: false },
-  // The owner's desktop app choosing who reads photos; nothing for the Sheet either.
+  // The admin's switch between Claude and the shop's Mac; nothing for the Sheet either.
   setPhotoReader: { run: setPhotoReader, writes: false },
   saveCounts: { run: saveCounts, writes: true },
   saveProduct: { run: saveProduct, writes: true },
