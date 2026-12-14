@@ -25,7 +25,7 @@ test('what the server sends when the app opens, and for the Stock screen, is wha
   const { bootstrapSchema, stockSchema } = await appContract();
   const opened = bootstrapSchema.parse((await server.post('bootstrap')).data);
   expect(opened.countDate).toBe('2026-11-23');
-  expect(opened.locations).toEqual(['Shop shelf', 'Warehouse bags', 'Warehouse sacks']);
+  expect(opened.locations).toEqual(['Shop shelf', 'Warehouse bags', 'Warehouse sacks', 'Warehouse boxes']);
   expect(opened.products.map((product: { code: string }) => product.code)).toEqual(['RG-BLK-500', 'RG-YEL']);
   expect(opened.counted).toEqual([{ code: 'RG-YEL', location: 'Shop shelf', pieces: 8 }]);
   expect(opened.currencies[0]).toEqual({ code: 'GHS', name: 'Ghana cedi', shortName: 'GH₵', decimals: 2 });

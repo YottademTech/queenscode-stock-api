@@ -95,9 +95,9 @@ test('a change delivered twice is written to the Sheet once', async () => {
 
 test('a change the Sheet refuses for good is set aside and reported; later changes still go', async () => {
   const server = await testServer();
-  // The database knows a place the Sheet does not list.
-  await server.db.execute(sql`insert into locations (shop_id, name, position) values (${server.shopId}, 'Back room', 4)`);
-  await server.post('saveCounts', saveCounts([countRow({ loosePieces: 2 })], { location: 'Back room' }));
+  // The database knows a currency the Sheet's Currencies tab does not list.
+  await server.db.execute(sql`insert into currencies (code, name, short_name, decimals) values ('XTS', 'Test money', 'T', 2)`);
+  await server.post('setPrice', { requestId: requestId(), productCode: 'RG-YEL', price: 9, currency: 'XTS' });
   await server.post('saveCounts', saveCounts([countRow({ loosePieces: 3 })]));
   await server.drainSheet();
 
@@ -107,8 +107,41 @@ test('a change the Sheet refuses for good is set aside and reported; later chang
   expect(later?.deliveredAt).not.toBeNull();
   expect(server.errors.join('\n')).toContain('The Sheet refused change 1');
   // The database has both; the Sheet has the one it could take.
-  expect((await server.stockOf('RG-BLK-500')).total).toBe(5);
+  expect(await server.product('RG-YEL')).toMatchObject({ price: 9, currency: 'XTS' });
   expect(sheetCounts(server).filter((cells) => cells[1] === 'RG-BLK-500').map((cells) => cells[4])).toEqual([3]);
+});
+
+test('while the Sheet does not list one of the shop\'s places, every change waits and none is refused', async () => {
+  const server = await testServer();
+  // The shop gains a place before the Sheet has been told of it.
+  await server.db.execute(sql`insert into locations (shop_id, name, position) values (${server.shopId}, 'Back room', 5)`);
+  await server.post('saveCounts', saveCounts([countRow({ loosePieces: 2 })], { location: 'Back room' }));
+  await server.post('saveCounts', saveCounts([countRow({ loosePieces: 3 })]));
+  await server.drainSheet();
+
+  for (const change of await server.queued()) expect(change).toMatchObject({ attempts: 0, deliveredAt: null, failedAt: null });
+  expect(server.state.sheetCalls).not.toContain('mirror');
+  expect(server.errors.at(-1)).toContain('The Google Sheet does not list the place "Back room".');
+  expect(server.errors.at(-1)).toContain('Changes for the Sheet are kept and sent later.');
+  // The counts are saved all the same: the database has them.
+  expect((await server.stockOf('RG-BLK-500')).total).toBe(5);
+
+  // An Apps Script from before it named its places is treated the same way: it may not know them all.
+  const post = server.sheet.post;
+  server.sheet.post = (request) => {
+    const reply = post(request);
+    return request.action === 'serverInfo' ? { ok: true, data: { actions: reply.data.actions } } : reply;
+  };
+  await server.drainSheet();
+  expect((await server.queued()).every((change) => change.deliveredAt === null && change.failedAt === null)).toBe(true);
+  server.sheet.post = post;
+
+  // The owner names the place in the Sheet: both counts arrive, in order.
+  server.sheet.workbook.get('Settings')?.write(5, 2, 'Back room');
+  await server.db.execute(sql`delete from locations where name = 'Warehouse bags'`);
+  await server.drainSheet();
+  expect((await server.queued()).every((change) => change.deliveredAt !== null)).toBe(true);
+  expect(sheetCounts(server).filter((cells) => cells[1] === 'RG-BLK-500').map((cells) => [cells[0], cells[4]])).toEqual([['Back room', 2], ['Shop shelf', 3]]);
 });
 
 test('a server that starts while Google is down keeps the changes and sends them when it is back', async () => {

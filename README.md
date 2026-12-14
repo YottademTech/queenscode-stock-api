@@ -164,8 +164,10 @@ the same settings. There the server stays running and has no size limit on reque
 - **A new stocktake** is started on the server, not in the Sheet: `npm run stocktake -- 2026-12-01`.
   The Sheet's count date follows by itself.
 - **Places and currencies** come from the Sheet at import. To change them afterwards, change the
-  `locations` and `currencies` tables; the Sheet's own lists must name the same places, or it
-  refuses counts for the ones it does not know.
+  `locations` and `currencies` tables, and name the same places in the Sheet's Settings tab (B4, B5,
+  B6 and B8). While the Sheet does not list one of the shop's places, nothing is sent to it: the
+  changes wait and the log says which place is missing, because the Sheet would refuse a count
+  there for good. "Warehouse boxes" was added this way, by migration `0006`.
 - **When the Sheet cannot take a change.** It still holds only 200 products and 500 count rows.
   - *Count rows full:* the counts wait, with every later change behind them, and the server's log
     says so each time it tries. Clear old rows from Claude_Counts and they arrive, in order.

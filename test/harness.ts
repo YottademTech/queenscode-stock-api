@@ -28,7 +28,7 @@ type SheetFake = {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   post(request: Record<string, unknown>): any;
   context: { setup(): string };
-  workbook: Map<string, { rowValues(row: number, columns: number): unknown[] }>;
+  workbook: Map<string, { rowValues(row: number, columns: number): unknown[]; write(row: number, column: number, value: unknown): void }>;
   recorded: { driveFiles: unknown[]; driveUpdates: { fileId: string }[]; whileUploading: (() => void) | null };
   /** What the server sends to open the Apps Script's server-only actions. */
   serverSecret: string;

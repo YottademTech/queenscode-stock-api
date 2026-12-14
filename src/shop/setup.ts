@@ -5,7 +5,7 @@ import { currencies, locations, shops, stocktakes } from '../db/schema.ts';
 import { isoDay } from '../lib/text.ts';
 import type { SheetMirror } from '../sheet/events.ts';
 
-export const DEFAULT_LOCATIONS = ['Shop shelf', 'Warehouse bags', 'Warehouse sacks'];
+export const DEFAULT_LOCATIONS = ['Shop shelf', 'Warehouse bags', 'Warehouse sacks', 'Warehouse boxes'];
 
 export type ShopSettings = { slug: string; name: string; timeZone: string };
 

@@ -1,7 +1,7 @@
 import { waitUntil } from '@vercel/functions';
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { Database } from '../db/client.ts';
-import { sheetOutbox } from '../db/schema.ts';
+import { locations, sheetOutbox } from '../db/schema.ts';
 import type { Logger } from '../deps.ts';
 import { isRecord } from '../lib/text.ts';
 import { enqueueSheetEvent, type SheetMirror } from './events.ts';
@@ -61,13 +61,24 @@ export function startSheetMirror(db: Database, gateway: SheetGateway, log: Logge
         log.error(`${error.message} Changes for the Sheet are kept and sent later.`);
         return 'not-ready';
       }
-      ready = reply.ok && isRecord(reply.data) && Array.isArray(reply.data.actions) && reply.data.actions.includes('mirror');
-      if (!ready) {
+      const info = reply.ok && isRecord(reply.data) ? reply.data : null;
+      if (!info || !Array.isArray(info.actions) || !info.actions.includes('mirror')) {
         log.error(reply.ok
           ? 'The Apps Script cannot take changes from this server yet. Paste the current Code.gs and deploy a new version.'
           : `The Apps Script does not accept this server yet (${reply.error.code}: ${reply.error.message}). It needs the current Code.gs deployed as a new version, and SERVER_SECRET in its Script Properties equal to this server's SHEET_GATEWAY_SECRET. Changes for the Sheet are kept and sent later.`);
         return 'not-ready';
       }
+      // The Sheet refuses, for good, a count at a place it does not list. So nothing is sent while
+      // it lacks one of the shop's places: the changes wait, and none is lost.
+      const sheetPlaces = Array.isArray(info.places) ? info.places : [];
+      const missing = (await db.select({ name: locations.name }).from(locations).orderBy(asc(locations.position)))
+        .map((place) => place.name).filter((name) => !sheetPlaces.includes(name));
+      if (missing.length > 0) {
+        log.error(`The Google Sheet does not list ${missing.length === 1 ? 'the place' : 'the places'} ${missing.map((name) => `"${name}"`).join(', ')}. `
+          + 'Paste the current Code.gs, deploy a new version and run setup(), or name the place in the Settings tab. Changes for the Sheet are kept and sent later.');
+        return 'not-ready';
+      }
+      ready = true;
     }
 
     return db.transaction(async (tx): Promise<Step> => {
